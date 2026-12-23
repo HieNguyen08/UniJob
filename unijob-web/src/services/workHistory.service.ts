@@ -64,17 +64,22 @@ export type CompletedWork = Job & { completedAt: Date | null };
 
 /**
  * Completed jobs the user did as the assigned worker, latest completion first. Filters the status here so the
- * query only needs the automatic single-field index. completedAt is null for jobs without a server record.
+ * query only needs the automatic single-field index. The CV is built from this, so a job counts only with a server
+ * record of this user as the worker; title and category come from that record, not from the editable job.
  */
 export async function getCompletedWork(userId: string): Promise<CompletedWork[]> {
   const [jobSnapshot, history] = await Promise.all([
     getDocs(query(collection(db, 'jobs'), where('assignedTo', 'array-contains', userId))),
     getWorkHistory(userId),
   ]);
-  const completedAt = new Map(history.map((h) => [h.jobId, h.completedAt?.toDate() ?? null]));
+  const records = new Map(history.filter((h) => h.user2 === userId).map((h) => [h.jobId, h]));
   return jobSnapshot.docs
-    .map((d) => ({ id: d.id, ...d.data(), completedAt: completedAt.get(d.id) ?? null }) as CompletedWork)
-    .filter((job) => job.status === 'completed')
+    .flatMap((d) => {
+      const record = records.get(d.id);
+      if (!record || d.data().status !== 'completed') return [];
+      const completedAt = record.completedAt?.toDate() ?? null;
+      return [{ id: d.id, ...d.data(), title: record.jobTitle, category: record.category, completedAt } as CompletedWork];
+    })
     .sort((a, b) => (b.completedAt?.getTime() ?? 0) - (a.completedAt?.getTime() ?? 0));
 }
 

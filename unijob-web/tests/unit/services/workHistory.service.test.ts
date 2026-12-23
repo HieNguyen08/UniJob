@@ -52,19 +52,26 @@ describe('workHistory reads ignore docs without source server', () => {
 
 describe('getCompletedWork', () => {
   const ts = (ms: number) => ({ toDate: () => new Date(ms), toMillis: () => ms });
-  it('returns only completed jobs the user worked on, newest completion first, dated by the server record', async () => {
+  it('returns only completed jobs with a server record of this worker, newest first, titled by the record', async () => {
     vi.mocked(getDocs).mockReset();
     vi.mocked(getDocs)
       .mockResolvedValueOnce(snap([
-        d('old', { status: 'completed', postedBy: 'p', assignedTo: ['w1'], updatedAt: ts(5) }),
-        d('new', { status: 'completed', postedBy: 'p', assignedTo: ['w1'], updatedAt: ts(99) }),
+        d('old', { status: 'completed', postedBy: 'p', assignedTo: ['w1'], title: 'edited later' }),
+        d('new', { status: 'completed', postedBy: 'p', assignedTo: ['w1'] }),
+        d('unrecorded', { status: 'completed', postedBy: 'p', assignedTo: ['w1'] }),
+        d('asPoster', { status: 'completed', postedBy: 'p', assignedTo: ['w1'] }),
         d('running', { status: 'in-progress', postedBy: 'p', assignedTo: ['w1'] }),
       ]) as never)
-      .mockResolvedValueOnce(snap([d('new_w1', { ...server('x').data(), jobId: 'new', completedAt: ts(50) })]) as never);
+      .mockResolvedValueOnce(snap([
+        d('old_w1', { ...server('x').data(), jobId: 'old', completedAt: ts(10) }),
+        d('new_w1', { ...server('x').data(), jobId: 'new', completedAt: ts(50) }),
+        d('asPoster_w9', { ...server('x', 'w9').data(), jobId: 'asPoster', completedAt: ts(60) }),
+        legacy('unrecorded'),
+      ]) as never);
     const res = await getCompletedWork('w1');
     expect(res.map((j) => j.id)).toEqual(['new', 'old']);
     expect(res[0].completedAt).toEqual(new Date(50));
-    expect(res[1].completedAt).toBeNull();
+    expect(res[1].title).toBe('T');
     expect(where).toHaveBeenCalledWith('assignedTo', 'array-contains', 'w1');
   });
 });

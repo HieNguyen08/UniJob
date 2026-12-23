@@ -5,6 +5,7 @@ import { ChevronDown, Clock, Search, Star, X } from 'lucide-react';
 import { useJobStore } from '@/store/jobStore';
 import { FACULTIES, JOB_CATEGORIES, SORT_OPTIONS } from '@/lib/constants';
 import { formatCurrency, truncateText } from '@/lib/utils';
+import { matchesMode, ratingLabel, type JobMode } from '@/lib/jobFilter';
 import { getUserById } from '@/services/user.service';
 import type { Job } from '@/types';
 
@@ -52,7 +53,6 @@ export default function JobList() {
   const jobs = useJobStore((s) => s.jobs);
   const isLoading = useJobStore((s) => s.isLoading);
   const filters = useJobStore((s) => s.filters);
-  const fetchJobs = useJobStore((s) => s.fetchJobs);
   const setFilters = useJobStore((s) => s.setFilters);
   const resetFilters = useJobStore((s) => s.resetFilters);
 
@@ -60,14 +60,14 @@ export default function JobList() {
   const [sortBy, setSortBy] = useState(filters.sortBy ?? 'newest');
 
   // Sidebar draft
-  const [salaryMinDraft, setSalaryMinDraft] = useState(50_000);
-  const [salaryMaxDraft, setSalaryMaxDraft] = useState(500_000);
+  const [salaryMinDraft, setSalaryMinDraft] = useState(MIN_SALARY);
+  const [salaryMaxDraft, setSalaryMaxDraft] = useState(MAX_SALARY);
   const [timeDraft, setTimeDraft] = useState<Record<TimeFilterKey, boolean>>({
     short: false,
     day: false,
     long: false,
   });
-  const [modeDraft, setModeDraft] = useState<'online' | 'offline' | ''>('');
+  const [modeDraft, setModeDraft] = useState<JobMode>('');
   const [facultyDraft, setFacultyDraft] = useState<string>('');
 
   // Sidebar applied
@@ -78,7 +78,7 @@ export default function JobList() {
     day: false,
     long: false,
   });
-  const [modeApplied, setModeApplied] = useState<'online' | 'offline' | ''>('');
+  const [modeApplied, setModeApplied] = useState<JobMode>('');
 
   const [page, setPage] = useState(1);
   const [ratingByUserId, setRatingByUserId] = useState<Record<string, number>>({});
@@ -94,11 +94,6 @@ export default function JobList() {
     setSalaryMaxDraft(nextMax);
     setSalaryMinDraft((currentMin) => Math.min(currentMin, nextMax));
   };
-
-  useEffect(() => {
-    fetchJobs(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   // Debounced search apply
   useEffect(() => {
@@ -116,6 +111,11 @@ export default function JobList() {
   const appliedChips = useMemo(() => {
     const chips: Array<{ key: string; label: string }> = [];
     if (modeApplied) chips.push({ key: 'mode', label: modeApplied === 'online' ? 'Online' : 'Offline' });
+    if (filters.isUrgent) chips.push({ key: 'urgent', label: 'Việc gấp' });
+    if (filters.category) {
+      const category = JOB_CATEGORIES.find((c) => c.value === filters.category);
+      chips.push({ key: 'category', label: category?.label ?? filters.category });
+    }
     if (filters.faculty) chips.push({ key: 'faculty', label: filters.faculty });
     if (salaryMin !== MIN_SALARY || salaryMax !== MAX_SALARY) {
       chips.push({
@@ -132,7 +132,7 @@ export default function JobList() {
     if (timeApplied.long) timeLabels.push('Dài hạn');
     if (timeLabels.length > 0) chips.push({ key: 'time', label: timeLabels.join(', ') });
     return chips;
-  }, [filters.faculty, modeApplied, salaryMax, salaryMin, timeApplied.day, timeApplied.long, timeApplied.short]);
+  }, [filters.category, filters.faculty, filters.isUrgent, modeApplied, salaryMax, salaryMin, timeApplied.day, timeApplied.long, timeApplied.short]);
 
   const filteredJobs = useMemo(() => {
     let list = jobs;
@@ -141,17 +141,13 @@ export default function JobList() {
     if (salaryMin !== MIN_SALARY || salaryMax !== MAX_SALARY) {
       list = list.filter((job) => {
         const payment = job.payment ?? 0;
-        return payment >= salaryMin && payment <= salaryMax;
+        // the slider's top means "this much or more"
+        return payment >= salaryMin && (salaryMax === MAX_SALARY || payment <= salaryMax);
       });
     }
 
-    // Mode filter based on tags (client-side)
-    if (modeApplied) {
-      list = list.filter((job) => {
-        const tags = (job.tags ?? []).map((t) => t.toLowerCase());
-        return tags.includes(modeApplied);
-      });
-    }
+    // Mode filter (client-side)
+    if (modeApplied) list = list.filter((job) => matchesMode(job, modeApplied));
 
     // Time filter (best-effort based on duration string)
     if (timeApplied.short || timeApplied.day || timeApplied.long) {
@@ -161,9 +157,12 @@ export default function JobList() {
     return list;
   }, [jobs, modeApplied, salaryMax, salaryMin, timeApplied]);
 
-  useEffect(() => {
+  // New result list: back to page 1 (adjusted during render, so the old page never flashes)
+  const [pagedList, setPagedList] = useState(filteredJobs);
+  if (pagedList !== filteredJobs) {
+    setPagedList(filteredJobs);
     setPage(1);
-  }, [filteredJobs.length]);
+  }
 
   const totalPages = Math.max(1, Math.ceil(filteredJobs.length / PAGE_SIZE));
 
@@ -212,9 +211,9 @@ export default function JobList() {
       missing.map(async (id) => {
         try {
           const user = await getUserById(id);
-          return [id, user?.ratingScore ?? 4.8] as const;
+          return [id, user?.ratingScore ?? 0] as const;
         } catch {
-          return [id, 4.8] as const;
+          return [id, 0] as const;
         }
       })
     ).then((pairs) => {
@@ -240,33 +239,16 @@ export default function JobList() {
     setTimeApplied(timeDraft);
     setModeApplied(modeDraft);
 
-    // If we have client-side filters but no faculty (server-side) filter,
-    // fetch more items initially to ensure the user sees results.
-    const hasClientSideFilters =
-      minV !== MIN_SALARY ||
-      maxV !== MAX_SALARY ||
-      timeDraft.short ||
-      timeDraft.day ||
-      timeDraft.long ||
-      modeDraft !== '';
-
-    const fetchLimit = !facultyDraft && hasClientSideFilters ? 60 : undefined;
-
     setFilters({
       faculty: facultyDraft || undefined,
     });
-
-    // Directly trigger fetch with limit if needed
-    if (fetchLimit) {
-      fetchJobs(true, fetchLimit);
-    }
   };
 
   const handleClearAll = () => {
     setSearch('');
     setSortBy('newest');
-    setSalaryMinDraft(50_000);
-    setSalaryMaxDraft(500_000);
+    setSalaryMinDraft(MIN_SALARY);
+    setSalaryMaxDraft(MAX_SALARY);
     setTimeDraft({ short: false, day: false, long: false });
     setModeDraft('');
     setFacultyDraft('');
@@ -285,13 +267,19 @@ export default function JobList() {
         setModeDraft('');
         setModeApplied('');
         break;
+      case 'urgent':
+        setFilters({ isUrgent: undefined });
+        break;
+      case 'category':
+        setFilters({ category: undefined });
+        break;
       case 'faculty':
         setFacultyDraft('');
         setFilters({ faculty: undefined });
         break;
       case 'salary':
-        setSalaryMinDraft(50_000);
-        setSalaryMaxDraft(500_000);
+        setSalaryMinDraft(MIN_SALARY);
+        setSalaryMaxDraft(MAX_SALARY);
         setSalaryMin(MIN_SALARY);
         setSalaryMax(MAX_SALARY);
         break;
@@ -651,7 +639,6 @@ export default function JobList() {
 
 function JobCard({ job, rating }: { job: Job; rating?: number }) {
   const displayName = job.isAnonymous ? 'Ẩn danh' : job.postedByName;
-  const score = rating ?? 4.8;
 
   return (
     <Link
@@ -700,7 +687,7 @@ function JobCard({ job, rating }: { job: Job; rating?: number }) {
 
         <div className="flex items-center gap-1 text-xs">
           <Star className="h-4 w-4 fill-[var(--color-warning)] text-[var(--color-warning)]" />
-          <span className="font-semibold text-[var(--color-foreground)]">{score.toFixed(1)}</span>
+          <span className="font-semibold text-[var(--color-foreground)]">{ratingLabel(rating)}</span>
         </div>
       </div>
     </Link>

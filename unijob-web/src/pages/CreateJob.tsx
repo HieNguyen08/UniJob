@@ -8,6 +8,7 @@ import { inviteErrorMessage, sendJobInvite } from '@/services/invite.service';
 import { JOB_CATEGORIES, FACULTIES } from '@/lib/constants';
 import { PAST_DEADLINE_ERROR, createJobErrorMessage, deadlineFromDateInput, isPastDateInput, todayVN } from '@/lib/deadline';
 import { ArrowLeft, CheckCircle2, Lightbulb, Paperclip, X, FileText, Star, Send, Check } from 'lucide-react';
+import { clearJobDraft, loadJobDraft, saveJobDraft } from '@/lib/jobDraft';
 import type { JobLocation } from '@/types/job';
 import Avatar from '@/components/Avatar';
 import toast from 'react-hot-toast';
@@ -25,26 +26,30 @@ const TIPS = [
   'Kiểm tra lại thông tin trước khi đăng',
 ];
 
+const EMPTY_FORM = {
+  title: '',
+  description: '',
+  category: '',
+  faculty: '',
+  location: 'online' as JobLocation,
+  payment: 0,
+  paymentType: 'fixed' as const,
+  isVolunteer: false,
+  duration: '',
+  deadline: '',
+  maxApplicants: 1,
+  isUrgent: false,
+  isAnonymous: false,
+  tags: '',
+};
+
 export default function CreateJob() {
   const { userProfile } = useAuthStore();
   const navigate = useNavigate();
 
-  const [form, setForm] = useState({
-    title: '',
-    description: '',
-    category: '',
-    faculty: '',
-    location: 'online' as JobLocation,
-    payment: 0,
-    paymentType: 'fixed' as const,
-    isVolunteer: false,
-    duration: '',
-    deadline: '',
-    maxApplicants: 1,
-    isUrgent: false,
-    isAnonymous: false,
-    tags: '',
-  });
+  const [form, setForm] = useState(
+    () => (userProfile && loadJobDraft(userProfile.uid, EMPTY_FORM)) || EMPTY_FORM
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [attachmentFiles, setAttachmentFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -88,7 +93,22 @@ export default function CreateJob() {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleSubmit = async (e: React.FormEvent, isDraft = false) => {
+  const handleSaveDraft = () => {
+    if (!userProfile) { toast.error('Vui lòng đăng nhập'); return; }
+    try {
+      saveJobDraft(userProfile.uid, form);
+      toast.success(
+        attachmentFiles.length > 0
+          ? 'Đã lưu nháp trên trình duyệt này (không gồm tệp đính kèm)'
+          : 'Đã lưu nháp trên trình duyệt này'
+      );
+    } catch (error) {
+      console.error('Save draft error:', error);
+      toast.error('Trình duyệt không cho lưu nháp');
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!userProfile) { toast.error('Vui lòng đăng nhập'); return; }
     if (!form.title.trim() || !form.description.trim()) {
@@ -125,6 +145,8 @@ export default function CreateJob() {
         postedByPhoto: form.isAnonymous ? '' : userProfile.photoURL,
       });
 
+      clearJobDraft(userProfile.uid);
+
       // Upload attachments after job is created
       if (attachmentFiles.length > 0) {
         let urls: string[] = [];
@@ -141,18 +163,13 @@ export default function CreateJob() {
         }
       }
 
-      if (isDraft) {
-        toast.success('Đã lưu nháp!');
-        navigate('/dashboard');
+      // Fetch smart matches before navigating
+      const workers = await getSmartMatchedWorkers(userProfile.uid).catch(() => []);
+      if (workers.length > 0) {
+        setSmartMatchModal({ jobId, jobTitle: form.title, workers });
       } else {
-        // Fetch smart matches before navigating
-        const workers = await getSmartMatchedWorkers(userProfile.uid).catch(() => []);
-        if (workers.length > 0) {
-          setSmartMatchModal({ jobId, jobTitle: form.title, workers });
-        } else {
-          toast.success('Đăng việc thành công!');
-          navigate(`/jobs/${jobId}`);
-        }
+        toast.success('Đăng việc thành công!');
+        navigate(`/jobs/${jobId}`);
       }
     } catch (error) {
       toast.error(createJobErrorMessage(error, form.deadline));
@@ -299,7 +316,7 @@ export default function CreateJob() {
         Tìm kiếm sinh viên phù hợp cho dự án của bạn
       </p>
 
-      <form onSubmit={(e) => handleSubmit(e, false)}>
+      <form onSubmit={handleSubmit}>
         <div className="grid gap-8 lg:grid-cols-3">
 
           {/* ── LEFT COLUMN ── */}
@@ -619,7 +636,7 @@ export default function CreateJob() {
               <button
                 type="button"
                 disabled={isSubmitting}
-                onClick={(e) => handleSubmit(e as unknown as React.FormEvent, true)}
+                onClick={handleSaveDraft}
                 className="rounded-xl border border-[var(--color-border)] px-6 py-3 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-50 disabled:opacity-50"
               >
                 Lưu Nháp

@@ -133,7 +133,7 @@ export default function SuggestedJobs() {
           {!loading &&
             visibleJobs.map((job) => {
               const rating = ratingByUserId[job.postedBy];
-              const showRating = typeof rating === 'number' && rating >= 0;
+              const showRating = typeof rating === 'number' && rating > 0;
 
               return (
             <Link

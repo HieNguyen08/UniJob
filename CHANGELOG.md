@@ -15,6 +15,7 @@
 - Xác nhận hoàn thành phía server: người làm "Báo hoàn thành" và người đăng "Xác nhận" qua callable `confirmCompletion`. Khi cả hai đã xác nhận, server chuyển job sang "đã hoàn thành", ghi lịch sử làm việc và giải ngân ký quỹ. Người làm xác nhận sau cùng giờ cũng hoàn tất được job.
 - Giới hạn lời mời: mỗi người đăng gửi tối đa 20 lời mời mới mỗi ngày (theo giờ Việt Nam, tính chung mọi job); server đếm trong cùng giao dịch với lúc tạo thông báo nên gọi song song cũng không vượt được, mời lại người đã mời không bị tính. Vượt giới hạn thì ứng dụng báo rõ lý do. Cần bật TTL cho `inviteQuotas.expiresAt` thủ công một lần (xem `unijob-web/functions/README.md`).
 - Khi job bị xoá, Cloud Function `onJobDeleted` tự xoá các tệp đính kèm của job đó trong Storage.
+- Đánh giá sau công việc: khi job hoàn thành, người đăng và người làm đánh giá nhau một lần (1–5 sao, nhận xét tùy chọn tối đa 1000 ký tự) ngay ở trang chi tiết công việc mà thông báo mở ra; đã đánh giá thì hiện lại đánh giá đã gửi.
 
 ### Changed
 - Nâng cấp thư viện: firebase-tools 16, ESLint 10, Vite React plugin 6, lucide-react 1; bỏ framer-motion, hai hiệu ứng mở dùng CSS và tắt khi người dùng chọn giảm chuyển động; functions dùng firebase-admin 14.7 và firebase-functions 7.4.1.
@@ -35,6 +36,7 @@
 - Chứng nhận kinh nghiệm chỉ tính việc bạn đã làm (không tính việc bạn đăng), không bỏ sót việc cũ, không tự cộng 2 giờ cho việc không ghi số giờ, hiện ngày hoàn thành thay vì ngày đăng; bỏ ô QR giả và nút LinkedIn chưa hoạt động.
 - Hồ sơ: việc đã hoàn thành, XP và huy hiệu tính cho người làm; điểm trung bình không còn trừ điểm phạt; việc đã hủy không còn ghi là "Mở"; hồ sơ người khác không lộ việc đăng ẩn danh; nhãn "Sinh viên xác thực" chỉ hiện với email trường. "Xem hồ sơ chi tiết" của ứng viên mở đúng hồ sơ ứng viên.
 - Trang thanh toán nói rõ ký quỹ hiện chỉ là sổ ghi, UniJob chưa thu, giữ hay chuyển tiền thật.
+- Hạn chót luôn hiện theo ngày ở Việt Nam, kể cả khi thiết bị đặt múi giờ khác. Danh sách ứng viên báo lỗi kèm nút thử lại khi không tải được.
 
 ### Security
 - Chỉ tài khoản có email `@hcmut.edu.vn` đã xác minh mới đọc/ghi được Firestore và Storage (rules chặn mọi tài khoản khác, kể cả tên miền giả dạng và tài khoản ẩn danh). Ứng dụng đăng xuất ngay tài khoản không hợp lệ, cả khi mở lại phiên cũ, và báo lý do. Tài khoản ngoài HCMUT đang dùng sẽ mất quyền truy cập khi deploy. Deploy functions trước, rồi rules (Firestore, Storage) và hosting cùng lúc.

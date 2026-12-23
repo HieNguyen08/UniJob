@@ -33,7 +33,9 @@ beforeEach(() => vi.clearAllMocks());
 
 describe('rating.service exports', () => {
   it('has no completion writers (the confirmCompletion callable owns them)', () => {
-    expect(Object.keys(service).sort()).toEqual(['getJobCompletion', 'getRatingsByUser', 'submitRating']);
+    expect(Object.keys(service).sort()).toEqual([
+      'getJobCompletion', 'getRatingState', 'getRatingsByUser', 'rateJob', 'submitRating',
+    ]);
   });
 });
 

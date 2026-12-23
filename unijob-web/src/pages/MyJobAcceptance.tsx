@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, ChevronLeft, Clock3, Mail } from 'lucide-react';
+import JobRating from '@/components/job/JobRating';
+import { useAuthStore } from '@/store/authStore';
 import { getJobById } from '@/services/job.service';
 import { getJobCompletion } from '@/services/rating.service';
 import {
@@ -20,6 +22,7 @@ import './my-job-acceptance.css';
 export default function MyJobAcceptance() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const uid = useAuthStore((s) => s.userProfile?.uid);
   const jobId = searchParams.get('jobId');
 
   const [job, setJob] = useState<Job | null>(null);
@@ -215,6 +218,10 @@ export default function MyJobAcceptance() {
             </div>
           </section>
         </section>
+
+        <div className="mt-4">
+          <JobRating job={job} uid={uid} workerName={worker?.displayName} />
+        </div>
 
         <a href="mailto:unijob@hcmut.edu.vn" className="accept-help-link">
           <Mail className="h-4 w-4" />

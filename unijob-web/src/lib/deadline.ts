@@ -35,13 +35,11 @@ export function deadlineFromDateInput(value: string): Timestamp | null {
   return trimmed ? Timestamp.fromDate(endOfDayVN(trimmed)) : null;
 }
 
-/** dd/MM/yyyy for a deadline, or NO_DEADLINE_LABEL for a missing/legacy (non-Timestamp) value. */
+/** dd/MM/yyyy of the deadline's day in Vietnam (whatever the device time zone), or NO_DEADLINE_LABEL for a missing/legacy (non-Timestamp) value. */
 export function formatDeadline(deadline: { toDate: () => Date } | null | undefined): string {
   if (!deadline || typeof deadline.toDate !== 'function') return NO_DEADLINE_LABEL;
-  const d = deadline.toDate();
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  return `${dd}/${mm}/${d.getFullYear()}`;
+  const [year, month, day] = todayVN(deadline.toDate()).split('-');
+  return `${day}/${month}/${year}`;
 }
 
 /** Today's date in Vietnam as `YYYY-MM-DD` (the `min` of the deadline date input). */

@@ -4,6 +4,7 @@ import { useAuthStore } from '@/store/authStore';
 import { getJobById, applyForJob, getJobsByUser, hasAppliedToJob, ALREADY_APPLIED_MESSAGE } from '@/services/job.service';
 import { getPaymentForJob } from '@/services/payment.service';
 import Avatar from '@/components/Avatar';
+import JobRating from '@/components/job/JobRating';
 import { getUserById } from '@/services/user.service';
 import { toggleBookmark, getBookmarkedJobIds } from '@/services/bookmark.service';
 import type { Job, User, Payment } from '@/types';
@@ -278,6 +279,8 @@ export default function JobDetail() {
               )}
             </div>
           </div>
+
+          <JobRating job={job} uid={userProfile?.uid} />
 
           {/* Card 2 — Description */}
           <div className="rounded-2xl border border-[var(--color-border)] bg-white p-6">

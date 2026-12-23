@@ -255,16 +255,25 @@ export async function acceptApplication(
   await batch.commit();
 }
 
+/** Text for a failed applications listener. */
+export function applicationsErrorMessage(err: unknown): string {
+  return (err as { code?: unknown } | null)?.code === 'permission-denied'
+    ? 'Bạn không có quyền xem ứng viên của công việc này. Chỉ người đăng việc mới xem được.'
+    : 'Không tải được danh sách ứng viên. Kiểm tra kết nối mạng rồi thử lại.';
+}
+
 /**
- * Subscribe to real-time updates on applications for a specific job
+ * Subscribe to real-time updates on applications for a specific job.
+ * After onError Firestore has stopped the listener: subscribe again to retry.
  */
 export function subscribeToJobApplications(
   jobId: string,
-  onUpdate: (apps: Application[]) => void
+  onUpdate: (apps: Application[]) => void,
+  onError: (err: unknown) => void
 ): () => void {
   const q = query(applicationsCollection, where('jobId', '==', jobId), orderBy('createdAt', 'desc'));
   return onSnapshot(q, (snapshot) => {
     const apps = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })) as Application[];
     onUpdate(apps);
-  });
+  }, onError);
 }

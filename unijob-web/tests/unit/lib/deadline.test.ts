@@ -1,5 +1,5 @@
 import { Timestamp } from 'firebase/firestore';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CREATE_JOB_FALLBACK_ERROR,
   NO_DEADLINE_LABEL,
@@ -60,6 +60,19 @@ describe('formatDeadline', () => {
   it('formats a deadline as dd/MM/yyyy', () => {
     const d = new Date(2026, 9, 17, 12, 0, 0);
     expect(formatDeadline({ toDate: () => d })).toBe('17/10/2026');
+  });
+
+  describe.each(['America/Los_Angeles', 'UTC', 'Asia/Ho_Chi_Minh', 'Pacific/Auckland'])('on a device in %s', (tz) => {
+    afterEach(() => vi.unstubAllEnvs());
+    it.each([
+      ['2026-10-16T17:00:00.000Z', '17/10/2026'], // 00:00 in Vietnam
+      ['2026-10-17T16:59:59.999Z', '17/10/2026'], // 23:59:59.999 in Vietnam, what endOfDayVN stores
+      ['2026-10-17T17:00:00.000Z', '18/10/2026'], // the next Vietnamese midnight
+      ['2026-12-31T17:00:00.000Z', '01/01/2027'], // year boundary
+    ])('shows %s as the Vietnamese day %s', (iso, day) => {
+      vi.stubEnv('TZ', tz);
+      expect(formatDeadline({ toDate: () => new Date(iso) })).toBe(day);
+    });
   });
 });
 

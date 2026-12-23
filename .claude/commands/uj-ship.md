@@ -15,4 +15,5 @@ Precondition: the latest `docs/runs/*-<topic>.md` report in the worktree has sta
    `git -C <wt> push -u origin <branch>`
    `gh pr create --base main --head <branch> --assignee @me --title "<title>" --body-file <tmpfile>`
    No Co-Authored-By. No "Generated with Claude Code" footer.
-5. Report the PR URL. Remind the human that after merge, `/commit-commands:clean_gone` and `git worktree remove .worktrees/<topic>` clean up.
+5. GitHub CI is disabled, so the PR gets no check. To merge, run `node scripts/uj-merge.mjs <pr>` from the worktree, only when the human asked for the merge.
+6. Report the PR URL. Remind the human that after merge, `/commit-commands:clean_gone` and `git worktree remove .worktrees/<topic>` clean up.

@@ -7,14 +7,19 @@ const SOURCE = readFileSync(new URL('../../../.claude/workflows/uj-build.js', im
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
 
 const ARGS = { worktree: '/wt', plan: 'docs/plans/p.md', branch: 'feat/p', tasks: [{ id: 1, title: 'A' }, { id: 2, title: 'B' }] };
+const GATE_ITEMS = ['scope', 'tests cover the change', 'CI evidence', 'docs in sync', 'no secrets'];
+const gateOf = (over = {}) => ({ headSha: 'h', items: GATE_ITEMS.map((item) => ({ item, verdict: over[item] ?? 'PASS', evidence: 'e' })) });
+// the default adversarial reviewer keeps every finding; the default final gate passes
+const DEFAULTS = { 'uj-adversarial-reviewer': () => ({ verdicts: [] }), 'uj-final-gate': () => gateOf() };
 const done = { status: 'done', baseSha: 'b', headSha: 'h', files: ['x.ts'], summary: 's' };
 const finding = (over = {}) => ({ severity: 'high', confidence: 90, file: 'x.ts', line: 1, issue: 'bug', suggestedFix: 'fix', ...over });
 
 async function runWorkflow(handlers, args = ARGS) {
   const calls = [];
+  handlers = { ...handlers }; // reads the `green` getter once per run
   const agent = async (prompt, opts = {}) => {
     calls.push({ type: opts.agentType, label: opts.label, prompt });
-    const h = handlers[opts.agentType];
+    const h = handlers[opts.agentType] ?? DEFAULTS[opts.agentType];
     return h ? h(prompt, opts, calls) : { findings: [] };
   };
   const parallel = (thunks) => Promise.all(thunks.map((t) => t()));
@@ -23,7 +28,9 @@ async function runWorkflow(handlers, args = ARGS) {
   return { result, calls, count: (t) => calls.filter((c) => c.type === t).length };
 }
 
-const green = { 'uj-implementer': () => done, 'uj-ci-runner': () => ({ ok: true, failures: [] }) };
+// each commit starts where the previous one ended, like the real repository
+const chain = () => { let n = 0; return () => ({ ...done, baseSha: `c${n}`, headSha: `c${++n}` }); };
+const green = { get 'uj-implementer'() { return chain(); }, 'uj-ci-runner': () => ({ ok: true, failures: [] }) };
 
 test('happy path: every task implemented once, reviewed once, CI + branch review', async () => {
   const { result, count } = await runWorkflow(green);
@@ -36,7 +43,7 @@ test('happy path: every task implemented once, reviewed once, CI + branch review
   assert.equal(count('uj-ci-runner'), 1);
 });
 
-test('blocking finding is fixed, then only the reviewer that raised it re-reviews', async () => {
+test('blocking finding is refuted, fixed, re-reviewed by its reviewer, then by every reviewer', async () => {
   let codeReviews = 0;
   const { result, calls } = await runWorkflow({
     ...green,
@@ -47,7 +54,8 @@ test('blocking finding is fixed, then only the reviewer that raised it re-review
   assert.equal(result.tasks[0].fixed, 1);
   const task1 = calls.filter((c) => c.label?.endsWith(':t1'));
   assert.deepEqual(task1.map((c) => c.type), [
-    'uj-implementer', 'uj-code-reviewer', 'uj-security-auditor', 'uj-implementer', 'uj-code-reviewer',
+    'uj-implementer', 'uj-code-reviewer', 'uj-security-auditor', 'uj-adversarial-reviewer', 'uj-implementer', 'uj-code-reviewer',
+    'uj-code-reviewer', 'uj-security-auditor',
   ]);
 });
 
@@ -190,7 +198,7 @@ test('implementer reporting done without a new commit stops with error (CI fix)'
     ...green,
     'uj-implementer': (p, o) => (o.label.startsWith('fix-ci') ? { ...done, baseSha: 'h', headSha: 'h' } : done),
     'uj-ci-runner': () => ({ ok: false, failures: [{ gate: 'build', cause: 'x', files: [] }] }),
-  });
+  }, { ...ARGS, tasks: [{ id: 1, title: 'A' }] });
   assert.equal(result.status, 'error');
   assert.match(result.reason, /without a new commit/);
   assert.equal(count('uj-ci-runner'), 1);
@@ -208,4 +216,53 @@ test('empty tasks without resume is still an error', async () => {
   const { result, count } = await runWorkflow(green, { ...ARGS, tasks: [] });
   assert.equal(result.status, 'error');
   assert.equal(count('uj-ci-runner'), 0);
+});
+
+test('a finding the adversarial reviewer rejects is not fixed, does not come back, and is reported', async () => {
+  const { result, count } = await runWorkflow({
+    ...green,
+    'uj-code-reviewer': () => ({ findings: [finding()] }),
+    'uj-adversarial-reviewer': () => ({ verdicts: [{ index: 0, verdict: 'reject', evidence: 'guarded in y.ts:3' }] }),
+  }, { ...ARGS, tasks: [{ id: 1, title: 'A' }] });
+  assert.equal(result.status, 'done');
+  assert.equal(count('uj-implementer'), 1);
+  assert.equal(result.refuted[0].evidence, 'guarded in y.ts:3');
+});
+
+test('a dead adversarial reviewer is an error, not a pass', async () => {
+  const { result } = await runWorkflow({ ...green, 'uj-code-reviewer': () => ({ findings: [finding()] }), 'uj-adversarial-reviewer': () => null });
+  assert.equal(result.status, 'error');
+});
+
+test('branch reviewers, the adversarial reviewer and the final gate are blind: no plan path', async () => {
+  const { calls } = await runWorkflow({ ...green, 'uj-code-reviewer': (p, o) => ({ findings: o.label === 'review-code:t1' ? [finding()] : [] }) }, { ...ARGS, maxRounds: 0 });
+  const { calls: clean } = await runWorkflow(green);
+  const blind = [...calls, ...clean].filter((c) => /^(branch-|refute-|final-gate)/.test(c.label));
+  assert.ok(blind.some((c) => c.label.startsWith('refute-')) && blind.some((c) => c.label === 'final-gate'));
+  for (const c of blind) assert.doesNotMatch(c.prompt, /docs\/plans\/p\.md/);
+  assert.ok(clean.filter((c) => c.label.startsWith('review-')).every((c) => c.prompt.includes('docs/plans/p.md')));
+});
+
+for (const verdict of ['FAIL', 'UNVERIFIED']) {
+  test(`final gate ${verdict} stops as needs-human`, async () => {
+    const { result } = await runWorkflow({ ...green, 'uj-final-gate': () => gateOf({ 'CI evidence': verdict }) });
+    assert.equal(result.status, 'needs-human');
+  });
+}
+
+test('a final gate that skips an item is an error', async () => {
+  const { result } = await runWorkflow({ ...green, 'uj-final-gate': () => ({ headSha: 'h', items: gateOf().items.slice(1) }) });
+  assert.equal(result.status, 'error');
+  assert.match(result.reason, /scope/);
+});
+
+test('a task that does not start at the previous head is an error (unreviewed commits)', async () => {
+  const { result } = await runWorkflow({ ...green, 'uj-implementer': () => done });
+  assert.equal(result.status, 'error');
+  assert.match(result.reason, /previous head/);
+});
+
+test('unverified items are carried into the result', async () => {
+  const { result } = await runWorkflow({ ...green, 'uj-security-auditor': () => ({ findings: [], checked: [], unverified: [{ item: 'App Check', reason: 'console only' }] }) });
+  assert.equal(result.unverified[0].item, 'App Check');
 });

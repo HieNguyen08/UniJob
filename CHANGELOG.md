@@ -29,6 +29,11 @@
 - Trang chi tiết công việc báo lỗi và cho thử lại khi không tải được, thay vì đứng ở khung chờ. Kết quả lọc cũ về chậm không còn ghi đè kết quả mới.
 - Ứng tuyển giờ lưu người ứng tuyển vào job, nên không ứng tuyển trùng được nữa. Chấp nhận ứng viên giờ gán người làm và chuyển job sang "đang làm". Cả hai thao tác ghi nguyên tử.
 - Người làm hủy việc giờ hoạt động (trước đây bị rules chặn): server mở lại job để tìm người khác, trừ điểm uy tín theo thời gian còn lại đến hạn chót và báo cho người đăng. Điểm trung bình đánh giá giờ được server cập nhật sau mỗi đánh giá.
+- Đăng nhập chỉ còn một nút Google: bỏ tài khoản mẫu và form hỏi mật khẩu trường (trước đây nhập gì cũng bị bỏ qua). Lỗi đăng nhập hiện bằng tiếng Việt.
+- Quản lý công việc: người đăng mở được trang xác nhận hoàn thành khi người làm đã báo xong (trước đây nút "Nhắn tin" không làm gì nên không xác nhận được); thông báo yêu cầu xác nhận mở thẳng trang này. Bỏ các nút và ô nhập không hoạt động, hiện ngày đăng thật, đếm đúng số việc đang chạy, báo lỗi kèm nút thử lại khi không tải được.
+- Chứng nhận kinh nghiệm chỉ tính việc bạn đã làm (không tính việc bạn đăng), không bỏ sót việc cũ, không tự cộng 2 giờ cho việc không ghi số giờ, hiện ngày hoàn thành thay vì ngày đăng; bỏ ô QR giả và nút LinkedIn chưa hoạt động.
+- Hồ sơ: việc đã hoàn thành, XP và huy hiệu tính cho người làm; điểm trung bình không còn trừ điểm phạt; việc đã hủy không còn ghi là "Mở"; hồ sơ người khác không lộ việc đăng ẩn danh; nhãn "Sinh viên xác thực" chỉ hiện với email trường. "Xem hồ sơ chi tiết" của ứng viên mở đúng hồ sơ ứng viên.
+- Trang thanh toán nói rõ ký quỹ hiện chỉ là sổ ghi, UniJob chưa thu, giữ hay chuyển tiền thật.
 
 ### Security
 - Thêm `storage.rules`: chỉ người đăng tải tệp đính kèm lên job của mình khi job còn "open" (tối đa 10MB, đúng các định dạng ứng dụng cho phép, tên file ≤ 200 ký tự), ai đăng nhập cũng xem được, không ai ghi đè, chỉ người đăng xoá; mọi đường dẫn khác bị chặn. `jobs.attachments` tối đa 10 mục. Deploy: `firebase deploy --only storage` (chấp nhận cấp quyền đọc Firestore cho Storage khi được hỏi), rồi rules Firestore và hosting cùng lúc.

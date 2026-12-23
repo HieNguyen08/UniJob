@@ -38,19 +38,19 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; icon: ReactN
     label: 'Đang ký quỹ',
     color: 'text-blue-600 bg-blue-50 border-blue-200',
     icon: <ShieldCheck className="h-5 w-5" />,
-    description: 'Tiền đang được giữ an toàn bởi nền tảng. Sẽ được giải phóng sau khi cả hai bên xác nhận hoàn thành.',
+    description: 'Khoản ký quỹ đã được ghi nhận, chờ cả hai bên xác nhận hoàn thành. UniJob chưa thu hay giữ tiền thật.',
   },
   released: {
-    label: 'Đã thanh toán',
+    label: 'Đã giải ngân (ghi nhận)',
     color: 'text-green-600 bg-green-50 border-green-200',
     icon: <CheckCircle2 className="h-5 w-5" />,
-    description: 'Tiền đã được chuyển đến người thực hiện sau khi hoàn thành công việc.',
+    description: 'Công việc đã hoàn thành và khoản ký quỹ được ghi nhận là giải ngân. UniJob chưa chuyển tiền thật; hai bên tự thanh toán với nhau.',
   },
   refunded: {
-    label: 'Đã hoàn tiền',
+    label: 'Đã hoàn ký quỹ (ghi nhận)',
     color: 'text-gray-600 bg-gray-50 border-gray-200',
     icon: <XCircle className="h-5 w-5" />,
-    description: 'Tiền đã được hoàn trả lại cho người đăng việc.',
+    description: 'Công việc đã bị hủy và khoản ký quỹ được ghi nhận là hoàn lại cho người đăng việc. Không có tiền thật được chuyển.',
   },
   disputed: {
     label: 'Đang tranh chấp',
@@ -237,8 +237,8 @@ export default function Payment() {
             <Info className="h-4 w-4 text-[var(--color-muted-foreground)]" />
             <span className="text-[var(--color-muted-foreground)]">
               {isPayer
-                ? 'Bạn là người đăng việc (người trả tiền). Tiền được giữ trong hệ thống ký quỹ đến khi công việc hoàn thành.'
-                : 'Bạn là người thực hiện (người nhận tiền). Tiền sẽ được chuyển sau khi cả hai bên xác nhận hoàn thành.'}
+                ? 'Bạn là người đăng việc (người trả tiền). Bạn thanh toán trực tiếp cho người thực hiện; trang này chỉ ghi nhận.'
+                : 'Bạn là người thực hiện (người nhận tiền). Người đăng thanh toán trực tiếp cho bạn; trang này chỉ ghi nhận.'}
             </span>
           </div>
         </div>
@@ -270,7 +270,7 @@ export default function Payment() {
                 <span className="text-[var(--color-muted-foreground)]">{Array.from(reason.trim()).length}/500</span>
               </div>
               <p className="mt-2 text-xs text-[var(--color-muted-foreground)]">
-                Bên kia sẽ nhận được thông báo. Khoản ký quỹ sẽ được tạm giữ cho đến khi được xử lý.
+                Bên kia sẽ nhận được thông báo. Bản ghi ký quỹ sẽ ở trạng thái tranh chấp cho đến khi được xử lý.
               </p>
               <div className="mt-3 flex justify-end gap-2">
                 <button
@@ -346,9 +346,9 @@ export default function Payment() {
       <div className="mt-6 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-700">
         <p className="font-semibold mb-1">🔒 Cơ chế Ký quỹ (Escrow)</p>
         <p>
-          UniJob sử dụng hệ thống ký quỹ để bảo vệ cả hai bên. Sau khi người đăng chấp nhận ứng viên,
-          tiền được giữ an toàn trong hệ thống. Khi cả hai bên xác nhận hoàn thành công việc, tiền
-          sẽ tự động giải phóng cho người thực hiện (sau khi trừ phí nền tảng).
+          Hiện tại đây chỉ là sổ ghi nhận: UniJob chưa kết nối cổng thanh toán nên không thu, giữ hay
+          chuyển tiền. Bản ghi được tạo khi người đăng chấp nhận ứng viên và chuyển sang giải ngân khi
+          cả hai bên xác nhận hoàn thành công việc.
         </p>
       </div>
     </div>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import { Bell, BellRing, CheckCheck } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -7,6 +8,7 @@ import {
   markNotificationRead,
   markAllNotificationsRead,
 } from '@/services/notification.service';
+import { notificationPath } from '@/lib/notificationPath';
 import { useAuthStore } from '@/store/authStore';
 import type { Notification } from '@/types/notification';
 
@@ -66,13 +68,20 @@ export default function NotificationBell() {
 
   async function handleMarkAllRead() {
     if (!userProfile?.uid) return;
-    await markAllNotificationsRead(userProfile.uid);
+    try {
+      await markAllNotificationsRead(userProfile.uid);
+    } catch (error) {
+      console.error(error);
+      toast.error('Không đánh dấu đã đọc được, thử lại');
+    }
   }
 
-  async function handleClickNotification(n: Notification) {
-    if (!n.read) await markNotificationRead(n.id);
+  function handleClickNotification(n: Notification) {
+    // not awaited: the write never settles while offline, and opening the page must not depend on it
+    if (!n.read) markNotificationRead(n.id).catch((error) => console.error(error));
     setOpen(false);
-    if (n.jobId) navigate(`/jobs/${n.jobId}`);
+    const path = notificationPath(n);
+    if (path) navigate(path);
   }
 
   if (!userProfile) return null;

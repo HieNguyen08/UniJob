@@ -1,23 +1,26 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/store/authStore';
-import { getJobs } from '@/services/job.service';
 import { getRatingsByUser } from '@/services/rating.service';
 import { generateCVCertificate } from '@/services/cv.service';
-import type { Job } from '@/types/job';
+import { getCompletedWork, type CompletedWork } from '@/services/workHistory.service';
+import { categoryLabel, ratingsFromHirers, totalHoursLabel } from '@/lib/cv';
+import { averageRating } from '@/lib/profile';
 import type { Rating } from '@/types/rating';
 import type { User } from '@/types/user';
 import { getUserById } from '@/services/user.service';
-import { FileDown, Share2, Star, Briefcase, Clock, CheckCircle2 } from 'lucide-react';
+import { FileDown, Star, Briefcase, Clock, CheckCircle2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export default function CVExport() {
   const navigate = useNavigate();
   const { isAuthenticated, userProfile } = useAuthStore();
   const [user, setUser] = useState<User | null>(null);
-  const [completedJobs, setCompletedJobs] = useState<Job[]>([]);
+  const [completedJobs, setCompletedJobs] = useState<CompletedWork[]>([]);
   const [ratings, setRatings] = useState<Rating[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [showDetailedRatings, setShowDetailedRatings] = useState(false);
   const [exporting, setExporting] = useState(false);
 
@@ -27,31 +30,34 @@ export default function CVExport() {
       return;
     }
 
+    let cancelled = false;
     async function fetchData() {
       try {
-        const [userData, allJobs, userRatings] = await Promise.all([
+        const [userData, myCompleted, userRatings] = await Promise.all([
           getUserById(userProfile!.uid),
-          getJobs({ status: 'completed' }),
+          getCompletedWork(userProfile!.uid),
           getRatingsByUser(userProfile!.uid),
         ]);
 
+        if (cancelled) return;
         setUser(userData);
-        // Filter jobs where user was assigned
-        const myCompleted = allJobs.filter(
-          (job) => job.assignedTo?.includes(userProfile!.uid) || job.postedBy === userProfile!.uid
-        );
+        setLoadError(!userData);
         setCompletedJobs(myCompleted);
-        setRatings(userRatings);
+        setRatings(ratingsFromHirers(userRatings));
       } catch (error) {
+        if (cancelled) return;
         console.error('Error fetching CV data:', error);
-        toast.error('Lỗi khi tải dữ liệu');
+        setLoadError(true);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
 
     fetchData();
-  }, [isAuthenticated, userProfile, navigate]);
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, userProfile, navigate, attempt]);
 
   const handleExport = async () => {
     if (!user) return;
@@ -67,11 +73,6 @@ export default function CVExport() {
     }
   };
 
-  const totalHours = completedJobs.reduce((sum, job) => {
-    const duration = parseFloat(job.duration) || 2;
-    return sum + duration;
-  }, 0);
-
   if (loading) {
     return (
       <div className="mx-auto max-w-5xl px-4 py-8">
@@ -82,6 +83,26 @@ export default function CVExport() {
       </div>
     );
   }
+
+  if (loadError || !user) {
+    return (
+      <div className="mx-auto max-w-5xl px-4 py-16 text-center">
+        <p className="mb-4 text-sm text-[var(--color-muted-foreground)]">Không tải được dữ liệu chứng nhận.</p>
+        <button
+          type="button"
+          onClick={() => {
+            setLoading(true);
+            setAttempt((n) => n + 1);
+          }}
+          className="rounded-lg border border-[var(--color-border)] px-4 py-2 text-sm"
+        >
+          Thử lại
+        </button>
+      </div>
+    );
+  }
+
+  const rating = averageRating(user);
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8">
@@ -112,10 +133,10 @@ export default function CVExport() {
 
               {/* User Info */}
               <h3 className="mb-1 text-center text-xl font-bold text-gray-900">
-                {user?.displayName || 'Sinh viên'}
+                {user.displayName || 'Sinh viên'}
               </h3>
               <p className="mb-6 text-center text-sm text-gray-500">
-                {[user?.faculty, user?.studentId ? `MSSV: ${user.studentId}` : '']
+                {[user.faculty, user.studentId ? `MSSV: ${user.studentId}` : '']
                   .filter(Boolean)
                   .join(' - ')}
               </p>
@@ -127,14 +148,14 @@ export default function CVExport() {
                     <Briefcase className="h-4 w-4 text-emerald-600" />
                   </div>
                   <p className="text-2xl font-bold text-gray-900">{completedJobs.length}</p>
-                  <p className="text-xs text-gray-500">Thực tập</p>
+                  <p className="text-xs text-gray-500">Công việc</p>
                 </div>
                 <div className="rounded-xl bg-gray-50 p-4 text-center">
                   <div className="mx-auto mb-2 flex h-8 w-8 items-center justify-center rounded-lg bg-yellow-100">
                     <Star className="h-4 w-4 text-yellow-600" />
                   </div>
                   <p className="text-2xl font-bold text-gray-900">
-                    {user?.ratingScore ? `${user.ratingScore}/5` : 'N/A'}
+                    {rating > 0 ? `${rating}/5` : 'N/A'}
                   </p>
                   <p className="text-xs text-gray-500">Đánh giá TB</p>
                 </div>
@@ -142,8 +163,8 @@ export default function CVExport() {
                   <div className="mx-auto mb-2 flex h-8 w-8 items-center justify-center rounded-lg bg-blue-100">
                     <Clock className="h-4 w-4 text-blue-600" />
                   </div>
-                  <p className="text-2xl font-bold text-gray-900">{Math.round(totalHours)}</p>
-                  <p className="text-xs text-gray-500">Giờ thực tập</p>
+                  <p className="text-2xl font-bold text-gray-900">{totalHoursLabel(completedJobs)}</p>
+                  <p className="text-xs text-gray-500">Giờ làm việc</p>
                 </div>
               </div>
 
@@ -160,13 +181,11 @@ export default function CVExport() {
                           <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-500" />
                           <div>
                             <p className="text-sm font-medium text-gray-800">{job.title}</p>
-                            <p className="text-xs text-emerald-600">{job.category}</p>
+                            <p className="text-xs text-emerald-600">{categoryLabel(job.category)}</p>
                           </div>
                         </div>
                         <span className="text-xs text-gray-400">
-                          {job.createdAt
-                            ? new Date(job.createdAt.toDate()).toLocaleDateString('vi-VN')
-                            : ''}
+                          {job.completedAt?.toLocaleDateString('vi-VN')}
                         </span>
                       </div>
                     ))
@@ -185,11 +204,6 @@ export default function CVExport() {
 
               {/* Footer */}
               <div className="mt-8 flex items-center gap-3 border-t border-gray-100 pt-4">
-                <div className="h-10 w-10 rounded border border-gray-200 p-1">
-                  <div className="flex h-full w-full items-center justify-center text-[6px] text-gray-400">
-                    QR
-                  </div>
-                </div>
                 <div>
                   <p className="text-sm font-bold text-gray-800">UniJob</p>
                   <p className="text-xs text-gray-500">Kết nối việc làm Sinh viên</p>
@@ -211,24 +225,15 @@ export default function CVExport() {
             <button
               onClick={handleExport}
               disabled={exporting}
-              className="mb-3 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-6 py-3 font-medium text-white transition-colors hover:bg-emerald-600 disabled:opacity-50"
+              className="mb-6 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-6 py-3 font-medium text-white transition-colors hover:bg-emerald-600 disabled:opacity-50"
             >
               <FileDown className="h-5 w-5" />
               {exporting ? 'Đang xuất...' : 'Tải xuống PDF'}
             </button>
 
-            {/* Share LinkedIn Button */}
-            <button
-              onClick={() => toast('Tính năng đang phát triển', { icon: 'ℹ️' })}
-              className="mb-6 flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500 px-6 py-3 font-medium text-emerald-600 transition-colors hover:bg-emerald-50"
-            >
-              <Share2 className="h-5 w-5" />
-              Chia sẻ lên LinkedIn
-            </button>
-
             {/* Toggle */}
             <div className="flex items-center justify-between">
-              <span className="text-sm text-gray-700">Hiển thị đánh giá chi tiết khi chia sẻ</span>
+              <span className="text-sm text-gray-700">Hiển thị đánh giá chi tiết trong PDF</span>
               <button
                 onClick={() => setShowDetailedRatings(!showDetailedRatings)}
                 className={`relative h-6 w-11 rounded-full transition-colors ${
@@ -246,8 +251,8 @@ export default function CVExport() {
             {/* Info note */}
             <div className="mt-6 rounded-lg bg-blue-50 p-3">
               <p className="text-xs text-blue-700">
-                Lưu ý: File PDF sẽ bao gồm thông tin cá nhân,
-                danh sách dự án đã hoàn thành và đánh giá từ người thuê.
+                Lưu ý: File PDF sẽ bao gồm thông tin cá nhân, danh sách dự án đã hoàn thành
+                và, nếu bật tùy chọn trên, đánh giá từ người thuê.
               </p>
             </div>
           </div>

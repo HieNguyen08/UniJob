@@ -23,7 +23,7 @@ function MyJobCandidatesInner() {
   const [job, setJob] = useState<Job | null>(null);
   const [applications, setApplications] = useState<Application[]>([]);
   const [userProfiles, setUserProfiles] = useState<Record<string, User>>({});
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!!jobId);
   const [accepting, setAccepting] = useState<string | null>(null);
 
   useEffect(() => {
@@ -135,7 +135,9 @@ function MyJobCandidatesInner() {
                   : 'Tình nguyện'}
               </span>
               <span className="candidates-status">
-                Đang tìm người ({applications.length} ứng viên)
+                {job.status === 'open'
+                  ? `Đang tìm người (${applications.length} ứng viên)`
+                  : 'Đã ngừng nhận ứng viên'}
               </span>
             </div>
           </section>
@@ -143,7 +145,7 @@ function MyJobCandidatesInner() {
 
         {applications.length === 0 ? (
           <div className="rounded-xl border border-dashed border-gray-200 px-4 py-16 text-center text-sm text-gray-400">
-            Chưa có ứng viên nào
+            {job ? 'Chưa có ứng viên nào' : 'Không tìm thấy công việc hoặc không tải được dữ liệu'}
           </div>
         ) : (
           <div className="candidates-list">
@@ -175,7 +177,7 @@ function MyJobCandidatesInner() {
                     <button
                       className="candidate-btn candidate-btn-accept"
                       type="button"
-                      disabled={accepting === app.id}
+                      disabled={accepting !== null}
                       onClick={() => handleAccept(app.id)}
                     >
                       {accepting === app.id ? 'Đang xử lý...' : 'Chấp nhận'}
@@ -183,6 +185,7 @@ function MyJobCandidatesInner() {
                     <button
                       className="candidate-btn candidate-btn-reject"
                       type="button"
+                      disabled={accepting !== null}
                       onClick={() => handleReject(app.id)}
                     >
                       Từ chối
@@ -190,7 +193,7 @@ function MyJobCandidatesInner() {
                     <button
                       className="candidate-link"
                       type="button"
-                      onClick={() => navigate(`/profile?uid=${app.applicantId}`)}
+                      onClick={() => navigate(`/profile/${app.applicantId}`)}
                     >
                       <FileText className="h-4 w-4" />
                       Xem hồ sơ chi tiết

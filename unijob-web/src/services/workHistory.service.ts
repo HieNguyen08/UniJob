@@ -3,7 +3,6 @@ import {
   getDocs,
   query,
   where,
-  orderBy,
   Timestamp,
   or,
 } from 'firebase/firestore';
@@ -61,6 +60,29 @@ export async function getWorkHistory(userId: string): Promise<WorkHistoryEntry[]
   return snapshot.docs.filter(isServerDoc).map((doc) => ({ id: doc.id, ...doc.data() })) as WorkHistoryEntry[];
 }
 
+export type CompletedWork = Job & { completedAt: Date | null };
+
+/**
+ * Completed jobs the user did as the assigned worker, latest completion first. Filters the status here so the
+ * query only needs the automatic single-field index. The CV is built from this, so a job counts only with a server
+ * record of this user as the worker; title and category come from that record, not from the editable job.
+ */
+export async function getCompletedWork(userId: string): Promise<CompletedWork[]> {
+  const [jobSnapshot, history] = await Promise.all([
+    getDocs(query(collection(db, 'jobs'), where('assignedTo', 'array-contains', userId))),
+    getWorkHistory(userId),
+  ]);
+  const records = new Map(history.filter((h) => h.user2 === userId).map((h) => [h.jobId, h]));
+  return jobSnapshot.docs
+    .flatMap((d) => {
+      const record = records.get(d.id);
+      if (!record || d.data().status !== 'completed') return [];
+      const completedAt = record.completedAt?.toDate() ?? null;
+      return [{ id: d.id, ...d.data(), title: record.jobTitle, category: record.category, completedAt } as CompletedWork];
+    })
+    .sort((a, b) => (b.completedAt?.getTime() ?? 0) - (a.completedAt?.getTime() ?? 0));
+}
+
 /**
  * Check if two users have worked together before
  */
@@ -94,11 +116,13 @@ export async function getSmartMatchedWorkers(posterId: string): Promise<SmartMat
   const jobQuery = query(
     jobsRef,
     where('postedBy', '==', posterId),
-    where('status', '==', 'completed'),
-    orderBy('createdAt', 'desc')
+    where('status', '==', 'completed')
   );
   const jobSnapshot = await getDocs(jobQuery);
-  const completedJobs = jobSnapshot.docs.map((d) => ({ id: d.id, ...d.data() })) as Job[];
+  // sorted here: adding orderBy('createdAt') would need a composite index that firestore.indexes.json does not have
+  const completedJobs = (jobSnapshot.docs.map((d) => ({ id: d.id, ...d.data() })) as Job[]).sort(
+    (a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0)
+  );
 
   // Build workerJobMap from whichever source has data
   const workerJobMap = new Map<string, Array<{ jobId: string; jobTitle: string; category: string; completedAt: Date | null }>>();

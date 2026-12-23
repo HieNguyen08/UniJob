@@ -10,7 +10,7 @@ import { db } from '@/lib/firebase';
 export async function toggleBookmark(userId: string, jobId: string): Promise<boolean> {
   const userRef = doc(db, 'users', userId);
   const userSnap = await getDoc(userRef);
-  if (!userSnap.exists()) return false;
+  if (!userSnap.exists()) throw new Error('Không tìm thấy hồ sơ người dùng');
 
   const bookmarks: string[] = userSnap.data().bookmarks ?? [];
   const isBookmarked = bookmarks.includes(jobId);

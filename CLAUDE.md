@@ -39,7 +39,8 @@ Spec, plan and code for a topic live on one branch `<type>/<topic>` cut from mai
 - Conventional Commits. Branches `feat/…`, `fix/…`, `chore/…` from `main`.
 - Commit only after `ci-local --quick` is green on the exact working tree; push only after `--full` is green on the exact HEAD tree (hook-enforced). The hooks do not stop a push to `main` (e.g. `git push origin HEAD:main`); that relies on GitHub branch protection.
 - `git commit` / `git push` must be its own tool call: only `cd`, `git add`/`status`/`diff`/`log` and plain output commands may share it (hook-enforced; anything else could change files after the CI check).
-- `unijob-web/package.json` overrides `@grpc/grpc-js` to `^1.14.5` because firebase pins `~1.9`, which has a high advisory. Remove the override once firebase ships a fixed range.
+- `firebase` stays on 12: version 13 adds `re2js` (about 240 kB before minification) to the entry bundle. 12 pins `@grpc/grpc-js` `~1.9`, which has a high advisory, hence the `^1.14.5` override in `unijob-web/package.json`; remove it with the upgrade to 13.
+- TypeScript stays on 5.9: `typescript-eslint` does not support 7 yet. `@types/node` follows the Node version in use (24 for the web tooling, 22 for functions), not the latest.
 - Only `uj-implementer` changes code inside the pipeline; reviewers and auditors are read-only.
 - Money, escrow, reputation/XP, completion status and notifications to other users must be written server-side (Cloud Functions/Admin SDK). Never trust these fields from the client.
 - Never weaken tests, rules or CI thresholds to get green. `it.fails('KNOWN HOLE …')` tests in `tests/rules` list open security holes. Fixing one means turning it into a normal `it`.

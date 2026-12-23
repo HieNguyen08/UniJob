@@ -1,4 +1,4 @@
-import { Briefcase, Github } from 'lucide-react';
+import { Briefcase, ExternalLink } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 export default function Footer() {
@@ -52,7 +52,7 @@ export default function Footer() {
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 hover:text-[var(--color-foreground)]"
                 >
-                  <Github className="h-4 w-4" />
+                  <ExternalLink className="h-4 w-4" />
                   GitHub
                 </a>
               </li>

@@ -103,3 +103,21 @@
   background: var(--color-muted-foreground);
   border-radius: 3px;
 }
+
+/* ===== Entrance animations ===== */
+@media (prefers-reduced-motion: no-preference) {
+  .animate-pop-in {
+    animation: enter 0.15s ease-out;
+    --enter-from: translateY(-8px) scale(0.96);
+  }
+  .animate-rise-in {
+    animation: enter 0.4s ease-out;
+    --enter-from: translateY(20px);
+  }
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: var(--enter-from);
+  }
+}

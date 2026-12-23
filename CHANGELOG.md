@@ -17,6 +17,7 @@
 - Khi job bị xoá, Cloud Function `onJobDeleted` tự xoá các tệp đính kèm của job đó trong Storage.
 
 ### Changed
+- Nâng cấp thư viện: firebase-tools 16, ESLint 10, Vite React plugin 6, lucide-react 1; bỏ framer-motion, hai hiệu ứng mở dùng CSS và tắt khi người dùng chọn giảm chuyển động; functions dùng firebase-admin 14.7 và firebase-functions 7.4.1.
 - Mỗi trang được tải riêng khi mở lần đầu nên trang chủ nhẹ hơn. Lỗi hiển thị hiện thông báo kèm nút tải lại thay vì trang trắng; tab đang mở lúc có bản mới tự tải lại một lần.
 - Nâng Vite lên 8.3 (bản stable), vá các lỗ hổng high/critical từ `npm audit`, dọn lỗi ESLint.
 

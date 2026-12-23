@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { Bell, BellRing, CheckCheck } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
 import {
   subscribeToNotifications,
   markNotificationRead,
@@ -105,62 +104,56 @@ export default function NotificationBell() {
         )}
       </button>
 
-      <AnimatePresence>
-        {open && (
-          <motion.div
-            initial={{ opacity: 0, y: -8, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -8, scale: 0.96 }}
-            transition={{ duration: 0.15 }}
-            className="absolute right-0 top-11 z-50 w-80 rounded-2xl border border-[var(--color-border)] bg-white shadow-xl"
-          >
-            {/* Header */}
-            <div className="flex items-center justify-between border-b border-[var(--color-border)] px-4 py-3">
-              <span className="font-semibold">Thông báo</span>
-              {unread > 0 && (
-                <button
-                  onClick={handleMarkAllRead}
-                  className="flex items-center gap-1 text-xs text-[var(--color-primary)] hover:underline"
-                >
-                  <CheckCheck className="h-3.5 w-3.5" />
-                  Đọc tất cả
-                </button>
-              )}
-            </div>
+      {open && (
+        <div
+          className="animate-pop-in absolute right-0 top-11 z-50 w-80 rounded-2xl border border-[var(--color-border)] bg-white shadow-xl"
+        >
+          {/* Header */}
+          <div className="flex items-center justify-between border-b border-[var(--color-border)] px-4 py-3">
+            <span className="font-semibold">Thông báo</span>
+            {unread > 0 && (
+              <button
+                onClick={handleMarkAllRead}
+                className="flex items-center gap-1 text-xs text-[var(--color-primary)] hover:underline"
+              >
+                <CheckCheck className="h-3.5 w-3.5" />
+                Đọc tất cả
+              </button>
+            )}
+          </div>
 
-            {/* List */}
-            <div className="max-h-80 overflow-y-auto divide-y divide-[var(--color-border)]">
-              {notifications.length === 0 ? (
-                <div className="py-10 text-center text-sm text-[var(--color-muted-foreground)]">
-                  <Bell className="mx-auto mb-2 h-8 w-8 opacity-30" />
-                  Chưa có thông báo nào
-                </div>
-              ) : (
-                notifications.map((n) => (
-                  <button
-                    key={n.id}
-                    onClick={() => handleClickNotification(n)}
-                    className={`flex w-full gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--color-secondary)] ${
-                      !n.read ? 'bg-emerald-50' : ''
-                    }`}
-                  >
-                    <span className="mt-0.5 shrink-0 text-lg">{iconByType[n.type]}</span>
-                    <div className="min-w-0 flex-1">
-                      <p className={`text-sm ${!n.read ? 'font-medium' : ''}`}>{n.message}</p>
-                      <p className="mt-0.5 text-xs text-[var(--color-muted-foreground)]">
-                        {timeAgo(n.createdAt)}
-                      </p>
-                    </div>
-                    {!n.read && (
-                      <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-[var(--color-primary)]" />
-                    )}
-                  </button>
-                ))
-              )}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          {/* List */}
+          <div className="max-h-80 overflow-y-auto divide-y divide-[var(--color-border)]">
+            {notifications.length === 0 ? (
+              <div className="py-10 text-center text-sm text-[var(--color-muted-foreground)]">
+                <Bell className="mx-auto mb-2 h-8 w-8 opacity-30" />
+                Chưa có thông báo nào
+              </div>
+            ) : (
+              notifications.map((n) => (
+                <button
+                  key={n.id}
+                  onClick={() => handleClickNotification(n)}
+                  className={`flex w-full gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--color-secondary)] ${
+                    !n.read ? 'bg-emerald-50' : ''
+                  }`}
+                >
+                  <span className="mt-0.5 shrink-0 text-lg">{iconByType[n.type]}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className={`text-sm ${!n.read ? 'font-medium' : ''}`}>{n.message}</p>
+                    <p className="mt-0.5 text-xs text-[var(--color-muted-foreground)]">
+                      {timeAgo(n.createdAt)}
+                    </p>
+                  </div>
+                  {!n.read && (
+                    <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-[var(--color-primary)]" />
+                  )}
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

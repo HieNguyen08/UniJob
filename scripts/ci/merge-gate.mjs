@@ -18,6 +18,9 @@ export function mergeBlockers({ pr, head, headTree, lastRun, baseIsAncestor, dir
     if (lastRun.mode !== 'full') out.push('last ci-local run was not --full');
     if (!lastRun.ok) out.push('last ci-local run failed');
     if (lastRun.fingerprint !== headTree) out.push('ci-local did not verify this exact tree: re-run --full');
+    // --full stays green without gitleaks (it is optional for local work), but a merge has no other secret scan
+    const scan = lastRun.gates?.find((g) => g.name === 'secret-scan');
+    if (scan?.gitleaks !== 'clean') out.push('gitleaks did not run clean: start Docker or set UJ_GITLEAKS to a gitleaks binary, then re-run --full');
   }
   return out;
 }

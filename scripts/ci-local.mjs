@@ -69,6 +69,7 @@ async function runGate(name, fn) {
     res = { ok: false, summary: String(err?.stack ?? err) };
   }
   const entry = { name, ok: res.ok, skipped: Boolean(res.skipped), summary: res.summary ?? '', files: res.files ?? [], ms: Math.round(performance.now() - started) };
+  if (res.gitleaks) entry.gitleaks = res.gitleaks;
   console.log(`${entry.ok ? 'PASS' : 'FAIL'}  ${name}${entry.skipped ? ' (skipped)' : ''}  ${entry.ms}ms`);
   if (!entry.ok) console.log(entry.summary.split('\n').map((l) => `      ${l}`).join('\n'));
   return entry;
@@ -182,35 +183,50 @@ ${fnAudit.tail}` };
     // History: a secret added in one commit and removed in a later one still lands in remote history.
     const patch = git(root, ['log', '-p', '--format=', `${base}..HEAD`]);
     for (const h of findSecretsInPatch(patch)) hits.push(`history: ${h.name}`);
-    let gitleaks = 'gitleaks skipped (docker unavailable)';
-    const docker = spawnSync('docker', ['info'], { stdio: 'ignore', timeout: 10_000 });
-    const dockerUp = docker.status === 0;
-    if (!dockerUp && process.env.GITHUB_ACTIONS === 'true') {
+    let gitleaks = 'gitleaks skipped (no gitleaks binary, docker unavailable)';
+    let gitleaksStatus = 'skipped'; // scripts/ci/merge-gate.mjs merges only on 'clean'
+    const native = process.env.UJ_GITLEAKS || 'gitleaks';
+    const works = (cmd, args) => spawnSync(cmd, args, { stdio: 'ignore', timeout: 10_000 }).status === 0;
+    const hasNative = works(native, ['version']);
+    const available = hasNative || works('docker', ['info']);
+    if (!available && process.env.GITHUB_ACTIONS === 'true') {
       hits.push('gitleaks required in CI (docker unavailable)');
       gitleaks = 'gitleaks required in CI but docker is unavailable';
     }
-    if (dockerUp && scannable.length > 0) {
+    if (available && scannable.length === 0) {
+      gitleaks = 'gitleaks: nothing to scan';
+      gitleaksStatus = 'clean';
+    }
+    if (available && scannable.length > 0) {
       const scanDir = mkdtempSync(join(tmpdir(), 'uj-scan-'));
       try {
         for (const f of scannable) {
           mkdirSync(dirname(join(scanDir, f)), { recursive: true });
           copyFileSync(join(root, f), join(scanDir, f));
         }
-        const r = await run(`docker run --rm -v "${scanDir}:/scan" ghcr.io/gitleaks/gitleaks:v8.21.2 dir /scan --no-banner --redact`, root);
+        const r = await run(
+          hasNative
+            ? `"${native}" dir "${scanDir}" --no-banner --redact`
+            : `docker run --rm -v "${scanDir}:/scan" ghcr.io/gitleaks/gitleaks:v8.21.2 dir /scan --no-banner --redact`,
+          root,
+        );
         if (r.ok) {
           gitleaks = 'gitleaks: clean';
+          gitleaksStatus = 'clean';
         } else if (r.error || [125, 126, 127].includes(r.status)) {
           gitleaks = `gitleaks could not run: ${r.error?.message ?? `exit ${r.status}`}\n${r.tail}`;
+          gitleaksStatus = 'error';
           hits.push('gitleaks: could not run');
         } else {
           gitleaks = `gitleaks findings:\n${r.tail}`;
+          gitleaksStatus = 'findings';
           hits.push('gitleaks: findings');
         }
       } finally {
         rmSync(scanDir, { recursive: true, force: true });
       }
     }
-    return { ok: hits.length === 0, summary: [...hits, gitleaks, ...(tooBig.length ? [`skipped (>=1 MB): ${tooBig.join(', ')}`] : [])].join('\n'), files: hits.map((h) => h.split(':')[0]) };
+    return { ok: hits.length === 0, gitleaks: gitleaksStatus, summary: [...hits, gitleaks, ...(tooBig.length ? [`skipped (>=1 MB): ${tooBig.join(', ')}`] : [])].join('\n'), files: hits.map((h) => h.split(':')[0]) };
   });
 }
 

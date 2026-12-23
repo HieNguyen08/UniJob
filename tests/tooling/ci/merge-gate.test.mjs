@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mergeBlockers } from '../../../scripts/ci/merge-gate.mjs';
 
+const SCAN = [{ name: 'secret-scan', ok: true, gitleaks: 'clean' }];
 const ok = () => ({
   pr: { state: 'OPEN', isDraft: false, baseRefName: 'main', headRefOid: 'h', mergeable: 'MERGEABLE', reviewDecision: '' },
   head: 'h',
   headTree: 't',
-  lastRun: { mode: 'full', ok: true, fingerprint: 't' },
+  lastRun: { mode: 'full', ok: true, fingerprint: 't', gates: SCAN },
   baseIsAncestor: true,
   dirty: false,
 });
@@ -26,9 +27,11 @@ for (const [name, input, pattern] of [
   ['dirty tree', { ...ok(), dirty: true }, /not clean/],
   ['stale branch', { ...ok(), baseIsAncestor: false }, /current origin\/main/],
   ['no CI run', { ...ok(), lastRun: null }, /no ci\/last-run/],
-  ['quick run only', { ...ok(), lastRun: { mode: 'quick', ok: true, fingerprint: 't' } }, /not --full/],
-  ['red run', { ...ok(), lastRun: { mode: 'full', ok: false, fingerprint: 't' } }, /failed/],
-  ['run on another tree', { ...ok(), lastRun: { mode: 'full', ok: true, fingerprint: 'old' } }, /exact tree/],
+  ['quick run only', { ...ok(), lastRun: { mode: 'quick', ok: true, fingerprint: 't', gates: SCAN } }, /not --full/],
+  ['red run', { ...ok(), lastRun: { mode: 'full', ok: false, fingerprint: 't', gates: SCAN } }, /failed/],
+  ['run on another tree', { ...ok(), lastRun: { mode: 'full', ok: true, fingerprint: 'old', gates: SCAN } }, /exact tree/],
+  ['gitleaks skipped', { ...ok(), lastRun: { mode: 'full', ok: true, fingerprint: 't', gates: [{ name: 'secret-scan', ok: true, gitleaks: 'skipped' }] } }, /gitleaks/],
+  ['no secret-scan result', { ...ok(), lastRun: { mode: 'full', ok: true, fingerprint: 't', gates: [] } }, /gitleaks/],
 ]) {
   test(`blocks: ${name}`, () => {
     const blockers = mergeBlockers(input);

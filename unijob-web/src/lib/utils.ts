@@ -37,8 +37,9 @@ export function getRatingStars(score: number): string {
 }
 
 /**
- * Validate HCMUT email
+ * Whether the email is exactly one local part at hcmut.edu.vn (any letter case, no subdomain).
+ * Same pattern as isAuth() in firestore.rules and storage.rules.
  */
-export function isValidSchoolEmail(email: string): boolean {
-  return email.endsWith('@hcmut.edu.vn');
+export function isValidSchoolEmail(email: string | null | undefined): boolean {
+  return /^[^@\s]+@hcmut\.edu\.vn$/i.test(email ?? '');
 }

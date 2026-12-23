@@ -47,7 +47,7 @@ export default function Footer() {
               <li>🏫 Trường Đại học Bách khoa TP.HCM</li>
               <li>
                 <a
-                  href="https://github.com"
+                  href="https://github.com/HieNguyen08/UniJob"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 hover:text-[var(--color-foreground)]"

@@ -74,7 +74,8 @@ export function computeGamification(
     };
   }
 
-  const completedJobs = jobs.filter((j) => j.status === 'completed');
+  // Completing is the worker's achievement; the poster is rewarded for posting.
+  const completedJobs = jobs.filter((j) => j.status === 'completed' && j.assignedTo?.includes(user.uid));
   const postedJobs = jobs.filter((j) => j.postedBy === user.uid);
   const urgentCompleted = completedJobs.filter((j) => j.isUrgent);
   const fiveStarRatings = ratings.filter((r) => r.score === 5);

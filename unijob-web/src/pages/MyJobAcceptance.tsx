@@ -1,17 +1,18 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, CheckCircle2, ChevronLeft, Clock3, Phone } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronLeft, Clock3, Mail } from 'lucide-react';
 import { getJobById } from '@/services/job.service';
 import { getJobCompletion } from '@/services/rating.service';
 import {
   confirmCompletion,
   completionErrorMessage,
   completionSuccessMessage,
-  isCompletionAlreadyDone,
+  isCompletionPreconditionFailed,
 } from '@/services/completion.service';
 import { getUserById } from '@/services/user.service';
 import type { Job, JobCompletion } from '@/types';
 import { formatDeadline } from '@/lib/deadline';
+import { acceptanceState } from '@/lib/workStatus';
 import type { User } from '@/types/user';
 import toast from 'react-hot-toast';
 import './my-job-acceptance.css';
@@ -24,33 +25,39 @@ export default function MyJobAcceptance() {
   const [job, setJob] = useState<Job | null>(null);
   const [completion, setCompletion] = useState<JobCompletion | null>(null);
   const [worker, setWorker] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!!jobId);
   const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
     if (!jobId) return;
+    let cancelled = false;
     async function load() {
       try {
         const [jobData, completionData] = await Promise.all([
           getJobById(jobId!),
           getJobCompletion(jobId!),
         ]);
+        if (cancelled) return;
         setJob(jobData);
         setCompletion(completionData);
 
         // Load worker profile
         if (jobData?.assignedTo?.[0]) {
           const workerProfile = await getUserById(jobData.assignedTo[0]);
-          setWorker(workerProfile);
+          if (!cancelled) setWorker(workerProfile);
         }
       } catch (err) {
+        if (cancelled) return;
         console.error(err);
         toast.error('Không tải được thông tin công việc');
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
     load();
+    return () => {
+      cancelled = true;
+    };
   }, [jobId]);
 
   async function handleConfirm() {
@@ -63,19 +70,13 @@ export default function MyJobAcceptance() {
     } catch (err) {
       console.error(err);
       toast.error(completionErrorMessage(err));
-      // refresh the timeline (and the job when it was already completed elsewhere)
+      // refresh the timeline (and the job when it was completed or cancelled elsewhere)
       setCompletion(await getJobCompletion(job.id).catch(() => completion));
-      if (isCompletionAlreadyDone(err)) setJob(await getJobById(job.id).catch(() => job));
+      if (isCompletionPreconditionFailed(err)) setJob(await getJobById(job.id).catch(() => job));
     } finally {
       setConfirming(false);
     }
   }
-
-  const formatDate = (ts: unknown) => {
-    if (!ts || typeof ts !== 'object') return 'N/A';
-    const t = ts as { toDate?: () => Date };
-    return t.toDate ? t.toDate().toLocaleDateString('vi-VN') : 'N/A';
-  };
 
   if (loading) {
     return (
@@ -97,6 +98,8 @@ export default function MyJobAcceptance() {
     );
   }
 
+  const state = acceptanceState(job.status, completion);
+
   const workerInitials = worker?.displayName
     ? worker.displayName.split(' ').map((n) => n[0]).slice(-2).join('')
     : 'SV';
@@ -116,7 +119,7 @@ export default function MyJobAcceptance() {
               <h2 className="accept-job-title">{job.title}</h2>
               <p className="accept-job-id">Mã công việc: #{job.id.slice(-8).toUpperCase()}</p>
             </div>
-            <span className="accept-pill">Chờ xác nhận nghiệm thu</span>
+            <span className="accept-pill">{state.label}</span>
           </div>
 
           <div className="accept-timeline-wrap">
@@ -125,7 +128,6 @@ export default function MyJobAcceptance() {
               <div className="accept-step done">
                 <div className="accept-step-icon"><CheckCircle2 className="h-4 w-4" /></div>
                 <p>Đã nhận việc</p>
-                <small>{formatDate(job.createdAt)}</small>
               </div>
               <div className={`accept-step ${completion?.workerConfirmed ? 'done' : 'active'}`}>
                 <div className="accept-step-icon">
@@ -143,7 +145,7 @@ export default function MyJobAcceptance() {
                     : <Clock3 className="h-4 w-4" />}
                 </div>
                 <p>Người đăng xác nhận</p>
-                <small>{completion?.posterConfirmed ? 'Đã xác nhận' : 'Đang chờ bạn'}</small>
+                <small>{completion?.posterConfirmed ? 'Đã xác nhận' : state.canConfirm ? 'Đang chờ bạn' : 'Chưa xác nhận'}</small>
               </div>
               <div className="accept-step muted">
                 <div className="accept-step-icon">4</div>
@@ -164,7 +166,7 @@ export default function MyJobAcceptance() {
             </div>
           </div>
 
-          {!completion?.posterConfirmed && (
+          {state.showConfirm && (
             <div className="accept-warning-box">
               <div className="accept-warning-title-row">
                 <AlertTriangle className="h-4 w-4" />
@@ -175,18 +177,17 @@ export default function MyJobAcceptance() {
                 <button
                   type="button"
                   className="accept-confirm-btn"
-                  disabled={confirming || !completion?.workerConfirmed}
+                  disabled={confirming || !state.canConfirm}
                   onClick={handleConfirm}
                 >
                   {confirming ? 'Đang xử lý...' : 'Xác nhận: Đã nhận kết quả'}
                 </button>
               </div>
-              {!completion?.workerConfirmed && (
+              {!state.canConfirm && (
                 <p className="accept-warning-note text-amber-600">
                   ⚠ Đang chờ sinh viên báo cáo hoàn thành trước.
                 </p>
               )}
-              <p className="accept-warning-note">Hệ thống sẽ mở tính năng đánh giá sau khi xác nhận</p>
             </div>
           )}
 
@@ -215,10 +216,10 @@ export default function MyJobAcceptance() {
           </section>
         </section>
 
-        <button onClick={() => navigate('/my-jobs')} className="accept-help-link" type="button">
-          <Phone className="h-4 w-4" />
+        <a href="mailto:unijob@hcmut.edu.vn" className="accept-help-link">
+          <Mail className="h-4 w-4" />
           Cần hỗ trợ? Liên hệ bộ phận hỗ trợ
-        </button>
+        </a>
       </div>
     </div>
   );

@@ -12,9 +12,9 @@ vi.mock('firebase/firestore', () => ({
 vi.mock('@/lib/firebase', () => ({ db: {} }));
 vi.mock('@/services/user.service', () => ({ getUserById: vi.fn() }));
 
-import { getDocs } from 'firebase/firestore';
+import { getDocs, orderBy, where } from 'firebase/firestore';
 import { getUserById } from '@/services/user.service';
-import { getSmartMatchedWorkers, getWorkHistory, haveWorkedTogether } from '@/services/workHistory.service';
+import { getCompletedWork, getSmartMatchedWorkers, getWorkHistory, haveWorkedTogether } from '@/services/workHistory.service';
 
 const d = (id: string, data: Record<string, unknown>) => ({ id, data: () => data });
 const snap = (docs: ReturnType<typeof d>[]) => ({ docs, empty: docs.length === 0 });
@@ -47,5 +47,41 @@ describe('workHistory reads ignore docs without source server', () => {
     expect(res.map((w) => w.uid)).toEqual(['w1']);
     expect(getUserById).not.toHaveBeenCalledWith('w2');
     expect(getUserById).not.toHaveBeenCalledWith('w3');
+  });
+});
+
+describe('getCompletedWork', () => {
+  const ts = (ms: number) => ({ toDate: () => new Date(ms), toMillis: () => ms });
+  it('returns only completed jobs the user worked on, newest completion first, dated by the server record', async () => {
+    vi.mocked(getDocs).mockReset();
+    vi.mocked(getDocs)
+      .mockResolvedValueOnce(snap([
+        d('old', { status: 'completed', postedBy: 'p', assignedTo: ['w1'], updatedAt: ts(5) }),
+        d('new', { status: 'completed', postedBy: 'p', assignedTo: ['w1'], updatedAt: ts(99) }),
+        d('running', { status: 'in-progress', postedBy: 'p', assignedTo: ['w1'] }),
+      ]) as never)
+      .mockResolvedValueOnce(snap([d('new_w1', { ...server('x').data(), jobId: 'new', completedAt: ts(50) })]) as never);
+    const res = await getCompletedWork('w1');
+    expect(res.map((j) => j.id)).toEqual(['new', 'old']);
+    expect(res[0].completedAt).toEqual(new Date(50));
+    expect(res[1].completedAt).toBeNull();
+    expect(where).toHaveBeenCalledWith('assignedTo', 'array-contains', 'w1');
+  });
+});
+
+describe('getSmartMatchedWorkers', () => {
+  it('sorts jobs itself: status + postedBy + orderBy(createdAt) has no deployed index', async () => {
+    vi.mocked(getDocs).mockReset();
+    const at = (ms: number) => ({ toMillis: () => ms });
+    vi.mocked(getDocs)
+      .mockResolvedValueOnce(snap([]) as never)
+      .mockResolvedValueOnce(snap([
+        d('j1', { title: 'old', assignedTo: ['w'], createdAt: at(1) }),
+        d('j2', { title: 'new', assignedTo: ['w'], createdAt: at(2) }),
+      ]) as never);
+    vi.mocked(getUserById).mockResolvedValue({ displayName: 'W', ratingScore: 5, totalRatings: 3 } as never);
+    const [worker] = await getSmartMatchedWorkers('p');
+    expect(orderBy).not.toHaveBeenCalled();
+    expect(worker.pastWork.map((w) => w.jobTitle)).toEqual(['new', 'old']);
   });
 });

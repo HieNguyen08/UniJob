@@ -1,7 +1,9 @@
 import { jsPDF } from 'jspdf';
 import type { User } from '@/types/user';
-import type { Job } from '@/types/job';
+import type { CompletedWork } from '@/services/workHistory.service';
 import type { Rating } from '@/types/rating';
+import { categoryLabel, totalHoursLabel } from '@/lib/cv';
+import { averageRating } from '@/lib/profile';
 
 export interface CVExportOptions {
   showDetailedRatings: boolean;
@@ -94,7 +96,7 @@ function drawBriefcase(ctx: CanvasRenderingContext2D, cx: number, cy: number, si
 /* ------------------------------------------------------------------ */
 export async function generateCVCertificate(
   user: User,
-  completedJobs: Job[],
+  completedJobs: CompletedWork[],
   ratings: Rating[],
   options: CVExportOptions = { showDetailedRatings: false },
 ): Promise<void> {
@@ -169,13 +171,13 @@ export async function generateCVCertificate(
   y += 40;
 
   /* ── 3 Stat boxes ──────────────────────────────────────────────── */
-  const totalHours = completedJobs.reduce((s, j) => s + (parseFloat(j.duration) || 2), 0);
-  const ratingText = user.ratingScore ? `${user.ratingScore}/5` : 'N/A';
+  const rating = averageRating(user);
+  const ratingText = rating > 0 ? `${rating}/5` : 'N/A';
 
   const stats = [
     { value: String(completedJobs.length), label: 'Công việc', iconBg: C.emeraldLt, dot: C.emeraldDk },
     { value: ratingText, label: 'Đánh giá', iconBg: C.yellowLt, dot: C.yellow },
-    { value: String(Math.round(totalHours)), label: 'Giờ làm việc', iconBg: C.blueLt, dot: C.blue },
+    { value: totalHoursLabel(completedJobs), label: 'Giờ làm việc', iconBg: C.blueLt, dot: C.blue },
   ];
 
   const boxW = (CW - 20) / 3;
@@ -248,15 +250,10 @@ export async function generateCVCertificate(
       // Category
       ctx.font = '11px "Segoe UI", Roboto, Arial, sans-serif';
       ctx.fillStyle = C.emeraldDk;
-      ctx.fillText(job.category || '', M + 28, y + 20);
+      ctx.fillText(categoryLabel(job.category), M + 28, y + 20);
 
       // Date
-      let dateStr = '';
-      try {
-        if (job.createdAt && typeof job.createdAt.toDate === 'function') {
-          dateStr = job.createdAt.toDate().toLocaleDateString('vi-VN');
-        }
-      } catch { /* ignore */ }
+      const dateStr = job.completedAt?.toLocaleDateString('vi-VN');
       if (dateStr) {
         ctx.font = '11px "Segoe UI", Roboto, Arial, sans-serif';
         ctx.fillStyle = C.gray400;
@@ -317,29 +314,22 @@ export async function generateCVCertificate(
   ctx.lineTo(W - M, footerY);
   ctx.stroke();
 
-  // QR placeholder
-  const qrY = footerY + 12;
-  strokeRoundRect(ctx, M, qrY, 36, 36, 4, C.gray200, 1);
-  ctx.font = '9px "Segoe UI", Roboto, Arial, sans-serif';
-  ctx.fillStyle = C.gray400;
-  ctx.textAlign = 'center';
-  ctx.fillText('QR', M + 18, qrY + 21);
-
   // Brand
+  const brandY = footerY + 12;
   ctx.textAlign = 'left';
   ctx.font = 'bold 16px "Segoe UI", Roboto, Arial, sans-serif';
   ctx.fillStyle = C.gray800;
-  ctx.fillText('UniJob', M + 48, qrY + 16);
+  ctx.fillText('UniJob', M, brandY + 16);
 
   ctx.font = '12px "Segoe UI", Roboto, Arial, sans-serif';
   ctx.fillStyle = C.gray500;
-  ctx.fillText('Kết nối việc làm Sinh viên', M + 48, qrY + 32);
+  ctx.fillText('Kết nối việc làm Sinh viên', M, brandY + 32);
 
   // Date
   ctx.font = '11px "Segoe UI", Roboto, Arial, sans-serif';
   ctx.fillStyle = C.gray400;
   ctx.textAlign = 'right';
-  ctx.fillText(`Ngày cấp: ${new Date().toLocaleDateString('vi-VN')}`, W - M, qrY + 24);
+  ctx.fillText(`Ngày cấp: ${new Date().toLocaleDateString('vi-VN')}`, W - M, brandY + 24);
 
   /* ── Green bottom bar ──────────────────────────────────────────── */
   ctx.fillStyle = C.emerald;

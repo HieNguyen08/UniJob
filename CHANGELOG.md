@@ -15,7 +15,7 @@
 - Xác nhận hoàn thành phía server: người làm "Báo hoàn thành" và người đăng "Xác nhận" qua callable `confirmCompletion`. Khi cả hai đã xác nhận, server chuyển job sang "đã hoàn thành", ghi lịch sử làm việc và giải ngân ký quỹ. Người làm xác nhận sau cùng giờ cũng hoàn tất được job.
 - Giới hạn lời mời: mỗi người đăng gửi tối đa 20 lời mời mới mỗi ngày (theo giờ Việt Nam, tính chung mọi job); server đếm trong cùng giao dịch với lúc tạo thông báo nên gọi song song cũng không vượt được, mời lại người đã mời không bị tính. Vượt giới hạn thì ứng dụng báo rõ lý do. Cần bật TTL cho `inviteQuotas.expiresAt` thủ công một lần (xem `unijob-web/functions/README.md`).
 - Khi job bị xoá, Cloud Function `onJobDeleted` tự xoá các tệp đính kèm của job đó trong Storage.
-- Đánh giá sau công việc: khi job hoàn thành, người đăng và người làm đánh giá nhau một lần (1–5 sao, nhận xét tùy chọn tối đa 1000 ký tự) ngay ở trang chi tiết công việc mà thông báo mở ra; đã đánh giá thì hiện lại đánh giá đã gửi.
+- Đánh giá sau công việc: khi job hoàn thành, người đăng và người làm đánh giá nhau một lần (1–5 sao, nhận xét tùy chọn tối đa 1000 ký tự) ngay ở trang chi tiết công việc mà thông báo mở ra; đã đánh giá thì hiện lại đánh giá đã gửi. Việc đã hoàn thành trong Quản lý công việc có nút "Mở phần đánh giá".
 
 ### Changed
 - Nâng cấp thư viện: firebase-tools 16, ESLint 10, Vite React plugin 6, lucide-react 1; bỏ framer-motion, hai hiệu ứng mở dùng CSS và tắt khi người dùng chọn giảm chuyển động; functions dùng firebase-admin 14.7 và firebase-functions 7.4.1.

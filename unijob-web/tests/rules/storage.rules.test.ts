@@ -31,8 +31,10 @@ let adminApp: App;
 let named: Firestore;
 let fallbackDb: Firestore;
 
-const st = (uid?: string) =>
-  (uid ? env.authenticatedContext(uid) : env.unauthenticatedContext()).storage();
+// Default token = a verified HCMUT Google account, so a denied call is denied by the rule under test, not by the membership check.
+const member = (uid: string): Record<string, unknown> => ({ email: `${uid}@hcmut.edu.vn`, email_verified: true, firebase: { sign_in_provider: 'google.com' } });
+const st = (uid?: string, token?: Record<string, unknown>) =>
+  (uid ? env.authenticatedContext(uid, token ?? member(uid)) : env.unauthenticatedContext()).storage();
 // Mỗi test dùng tên file riêng: env.clearStorage() không xoá hết object giữa các test trên emulator.
 let seq = 0;
 const att = (jobId: string, name = `1761400000000_cv${seq}.pdf`) => `jobs/${jobId}/attachments/${name}`;
@@ -161,5 +163,39 @@ describe('storage rules: job attachments', () => {
     await assertFails(st('mallory').ref(att('busy')).delete());
     await assertFails(st(undefined).ref(att('busy')).delete());
     await assertSucceeds(st('poster').ref(att('busy')).delete());
+  });
+});
+
+// Keep in sync with the same table in firestore.rules.test.ts and requireVerifiedMember (functions/src/lib/auth.ts).
+const google = { sign_in_provider: 'google.com' };
+const NOT_MEMBERS: [string, Record<string, unknown>][] = [
+  ['no email', { email_verified: true, firebase: google }],
+  ['no email_verified', { email: 'p@hcmut.edu.vn', firebase: google }],
+  ['an unverified email', { email: 'p@hcmut.edu.vn', email_verified: false, firebase: google }],
+  ['the anonymous provider', { email: 'p@hcmut.edu.vn', email_verified: true, firebase: { sign_in_provider: 'anonymous' } }],
+  ['no sign-in provider', { email: 'p@hcmut.edu.vn', email_verified: true, firebase: {} }],
+  ...['p@gmail.com', 'p@hcmut.edu.vn.evil.com', 'p@evil@hcmut.edu.vn', 'p@sub.hcmut.edu.vn', 'p@evilhcmut.edu.vn', '@hcmut.edu.vn', ''].map(
+    (email): [string, Record<string, unknown>] => [`email ${JSON.stringify(email)}`, { email, email_verified: true, firebase: google }],
+  ),
+];
+describe('storage rules: verified HCMUT membership', () => {
+  const pdf = { contentType: 'application/pdf' };
+  // the caller is always the poster of an open job, so only the token can cause a denial
+  const upload = (token: Record<string, unknown>, path: string) =>
+    st('poster', token).ref(path).put(new Uint8Array(16), pdf).then(() => undefined);
+  it.each(NOT_MEMBERS)('denies upload, read and delete for %s', async (_label, token) => {
+    const existing = att('open1', `1761400000000_old${seq}.pdf`);
+    await seedFile(existing);
+    await assertFails(upload(token, att('open1')));
+    await assertFails(st('poster', token).ref(existing).getMetadata());
+    await assertFails(st('poster', token).ref(existing).getDownloadURL());
+    await assertFails(st('poster', token).ref(existing).delete());
+    await assertSucceeds(st('poster').ref(existing).delete()); // sanity: same file, member token
+  });
+  it('allows upload, read and delete for a verified member, in any letter case', async () => {
+    const token = { email: 'P.Nguyen@HCMUT.edu.VN', email_verified: true, firebase: google };
+    await assertSucceeds(upload(token, att('open1')));
+    await assertSucceeds(st('poster', token).ref(att('open1')).getMetadata());
+    await assertSucceeds(st('poster', token).ref(att('open1')).delete());
   });
 });

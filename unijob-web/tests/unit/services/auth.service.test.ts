@@ -15,17 +15,37 @@ vi.mock('firebase/firestore', () => ({
 }));
 vi.mock('@/lib/firebase', () => ({ auth: {}, googleProvider: {}, db: {} }));
 
-import { signInWithPopup } from 'firebase/auth';
+import { signInWithPopup, signOut } from 'firebase/auth';
 import { getDoc, setDoc, updateDoc } from 'firebase/firestore';
-import { signInWithGoogle } from '@/services/auth.service';
+import { NOT_MEMBER_ERROR, signInWithGoogle } from '@/services/auth.service';
 
-const user = { uid: 'u1', email: 'u1@hcmut.edu.vn', displayName: 'U One', photoURL: 'p.png' };
+const user = { uid: 'u1', email: 'u1@hcmut.edu.vn', displayName: 'U One', photoURL: 'p.png', emailVerified: true, isAnonymous: false };
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(signInWithPopup).mockResolvedValue({ user } as never);
 });
 
 describe('signInWithGoogle', () => {
+  it.each([
+    ['a non-HCMUT account', { email: 'u1@gmail.com' }],
+    ['a look-alike domain', { email: 'u1@hcmut.edu.vn.evil.com' }],
+    ['an account without email', { email: null }],
+    ['an unverified email', { emailVerified: false }],
+    ['an anonymous account', { isAnonymous: true }],
+  ])('signs %s out before any Firestore access', async (_label, over) => {
+    vi.mocked(signInWithPopup).mockResolvedValue({ user: { ...user, ...over } } as never);
+    await expect(signInWithGoogle()).rejects.toThrow(NOT_MEMBER_ERROR);
+    expect(signOut).toHaveBeenCalledTimes(1);
+    for (const fn of [getDoc, setDoc, updateDoc]) expect(fn).not.toHaveBeenCalled();
+  });
+  it('still rejects with the membership error when signing out fails', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(signInWithPopup).mockResolvedValue({ user: { ...user, email: 'u1@gmail.com' } } as never);
+    vi.mocked(signOut).mockRejectedValueOnce(new Error('offline'));
+    await expect(signInWithGoogle()).rejects.toThrow(NOT_MEMBER_ERROR);
+    expect(getDoc).not.toHaveBeenCalled();
+    log.mockRestore();
+  });
   it('creates the profile on the first sign-in', async () => {
     vi.mocked(getDoc).mockResolvedValue({ exists: () => false } as never);
     await signInWithGoogle();

@@ -31,7 +31,8 @@ vi.mock('@/services/payment.service', () => {
 });
 
 import { addDoc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
-import { acceptApplication, applyForJob, hasAppliedToJob, updateApplicationStatus } from '@/services/job.service';
+import { acceptApplication, applyForJob, createJob, hasAppliedToJob, updateApplicationStatus } from '@/services/job.service';
+import { PROFILE_NAME_ERROR } from '@/lib/deadline';
 
 const snap = (exists: boolean, data: Record<string, unknown> = {}) => ({ exists: () => exists, data: () => data });
 const callFor = (fn: { mock: { calls: unknown[][] } }, path: string) =>
@@ -40,6 +41,42 @@ const callFor = (fn: { mock: { calls: unknown[][] } }, path: string) =>
 beforeEach(() => {
   vi.clearAllMocks();
   batchOps.commit.mockResolvedValue(undefined);
+});
+
+describe('createJob', () => {
+  // the page sends the identity from its cached profile, which may be stale
+  const input = { title: 'T', postedBy: 'u1', isAnonymous: false, postedByName: 'Tên cũ', postedByPhoto: 'old.png' } as never;
+  const profile = (data: Record<string, unknown> | null) =>
+    vi.mocked(getDoc).mockResolvedValue(snap(data !== null, data ?? {}) as never);
+  const written = () => vi.mocked(addDoc).mock.calls[0][1] as Record<string, unknown>;
+  beforeEach(() => {
+    vi.mocked(addDoc).mockResolvedValue({ id: 'new' } as never);
+  });
+
+  it('writes the name and photo of the current profile (the rules compare with it)', async () => {
+    profile({ displayName: 'Tên mới', photoURL: 'new.png' });
+    expect(await createJob(input)).toBe('new');
+    expect((vi.mocked(getDoc).mock.calls[0][0] as unknown as { _path: string })._path).toBe('users/u1');
+    expect(written()).toEqual({
+      title: 'T', postedBy: 'u1', isAnonymous: false, postedByName: 'Tên mới', postedByPhoto: 'new.png',
+      status: 'open', applicants: [], assignedTo: [], createdAt: 'SERVER_TS', updatedAt: 'SERVER_TS',
+    });
+  });
+  it('writes an empty photo when the profile has no photoURL', async () => {
+    profile({ displayName: 'Tên mới' });
+    await createJob(input);
+    expect(written().postedByPhoto).toBe('');
+  });
+  it('writes the anonymous identity without reading the profile', async () => {
+    await createJob({ ...(input as object), isAnonymous: true } as never);
+    expect(written()).toMatchObject({ isAnonymous: true, postedByName: 'Ẩn danh', postedByPhoto: '' });
+    expect(getDoc).not.toHaveBeenCalled();
+  });
+  it.each([['a missing profile', null], ['a profile without a name', { uid: 'u1', stub: true }]])('explains %s and writes nothing', async (_label, data) => {
+    profile(data);
+    await expect(createJob(input)).rejects.toThrow(PROFILE_NAME_ERROR);
+    expect(addDoc).not.toHaveBeenCalled();
+  });
 });
 
 describe('applyForJob', () => {

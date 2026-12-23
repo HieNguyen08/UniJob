@@ -3,6 +3,8 @@ import { Timestamp } from 'firebase/firestore';
 /** Shown wherever a job deadline would be rendered but the job has none. */
 export const NO_DEADLINE_LABEL = 'Không có hạn';
 export const PAST_DEADLINE_ERROR = 'Hạn chót phải từ hôm nay trở đi';
+/** Thrown by createJob: the rules bind the poster name to the profile, so a profile without a name cannot post. */
+export const PROFILE_NAME_ERROR = 'Vui lòng cập nhật họ tên trong hồ sơ trước khi đăng việc';
 export const CREATE_JOB_FALLBACK_ERROR = 'Lỗi khi đăng việc';
 
 /** Vietnam is UTC+7 all year (no daylight saving). */
@@ -55,9 +57,11 @@ export function isPastDateInput(value: string, now: Date = new Date()): boolean 
 
 /**
  * Toast text when creating a job fails. The rules deny a deadline that is not in the future, so a
- * permission-denied with a past date means the deadline; anything else gets the generic text.
+ * permission-denied with a past date means the deadline; a missing profile name (createJob) is passed on;
+ * anything else gets the generic text.
  */
 export function createJobErrorMessage(err: unknown, deadlineInput: string, now: Date = new Date()): string {
+  if (err instanceof Error && err.message === PROFILE_NAME_ERROR) return PROFILE_NAME_ERROR;
   const code = typeof err === 'object' && err !== null ? (err as { code?: unknown }).code : undefined;
   if (code === 'permission-denied' && isPastDateInput(deadlineInput, now)) return PAST_DEADLINE_ERROR;
   return CREATE_JOB_FALLBACK_ERROR;

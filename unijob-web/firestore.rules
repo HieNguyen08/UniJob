@@ -3,8 +3,13 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // Helper functions
+    // Đăng nhập = thành viên HCMUT đã xác minh, cùng nghĩa với requireVerifiedMember (functions/src/lib/auth.ts): email @hcmut.edu.vn
+    // đã xác minh, đúng một dấu @, không phải tài khoản ẩn danh. Thiếu trường nào trong token cũng bị từ chối. Giữ khớp với storage.rules.
     function isAuth() {
-      return request.auth != null;
+      return request.auth != null
+        && request.auth.token.get('email_verified', false) == true
+        && request.auth.token.get('email', '').matches('(?i)^[^@\\s]+@hcmut\\.edu\\.vn$')
+        && request.auth.token.get('firebase', {}).get('sign_in_provider', 'anonymous') != 'anonymous';
     }
     function isOwner(userId) {
       return isAuth() && request.auth.uid == userId;
@@ -32,6 +37,8 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(profileUserKeys().concat(
           ['email', 'uid', 'createdAt', 'updatedAt', 'ratingScore', 'totalRatings', 'activeJobCount', 'maxJobLimit']))
         && request.resource.data.get('uid', userId) == userId
+        // email phải là email của token (huy hiệu "Sinh viên xác thực" dựa vào trường này)
+        && request.resource.data.get('email', '') == request.auth.token.email
         && createDefaultsOk(request.resource.data);
       // một lần hoàn tất hồ sơ stub do server tạo (uid + trường server): đăng nhập lần đầu của chủ tài khoản
       function stubCompletionOk() {
@@ -104,6 +111,19 @@ service cloud.firestore {
           && (a.size() <= 6 || attachmentUrlOk(a[6], id)) && (a.size() <= 7 || attachmentUrlOk(a[7], id))
           && (a.size() <= 8 || attachmentUrlOk(a[8], id)) && (a.size() <= 9 || attachmentUrlOk(a[9], id));
       }
+      // tên/ảnh người đăng phải là của hồ sơ users/{uid} (thiếu photoURL coi như ''), hoặc 'Ẩn danh' và '' khi isAnonymous
+      function posterIdentityOk(d) {
+        let anonymous = d.get('isAnonymous', false);
+        return anonymous is bool
+          && (anonymous
+            ? (d.postedByName == 'Ẩn danh' && d.postedByPhoto == '')
+            : posterProfileOk(d, get(/databases/$(database)/documents/users/$(request.auth.uid)).data));
+      }
+      function posterProfileOk(d, profile) {
+        return d.postedByName is string
+          && d.postedByName == profile.displayName
+          && d.postedByPhoto == profile.get('photoURL', '');
+      }
       allow read: if isAuth();
       allow create: if isAuth()
         && request.resource.data.keys().hasOnly([
@@ -117,9 +137,10 @@ service cloud.firestore {
         && request.resource.data.assignedTo == []
         && request.resource.data.createdAt == request.time
         && deadlineOk(request.resource.data)
+        && posterIdentityOk(request.resource.data)
         && attachmentsOk(request.resource.data, jobId);
       allow update: if isAuth() && (
-        // người đăng: sửa mọi thứ trừ postedBy
+        // người đăng: sửa mọi thứ trừ postedBy (và các trường bị giới hạn bên dưới)
         (resource.data.postedBy == request.auth.uid
           && request.resource.data.postedBy == resource.data.postedBy
           // poster không sửa danh sách applicants, không đổi createdAt; paymentStatus chỉ server ghi (ký quỹ)
@@ -127,6 +148,12 @@ service cloud.firestore {
           // attachments (nếu đổi) phải đúng dạng; job cũ có nhiều hơn 10 vẫn sửa được các trường khác
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['attachments'])
             || attachmentsOk(request.resource.data, jobId))
+          // tên/ảnh/ẩn danh (nếu đổi) phải khớp hồ sơ người đăng; job cũ không khớp vẫn sửa được các trường khác
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['postedByName', 'postedByPhoto', 'isAnonymous'])
+            || posterIdentityOk(request.resource.data))
+          // nội dung đã thỏa thuận: chỉ sửa khi job còn 'open' và không cùng lần ghi rời 'open' (CV của người làm dựa vào đó)
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['title', 'description', 'category', 'duration'])
+            || (resource.data.status == 'open' && request.resource.data.status == 'open'))
           // updatedAt (nếu đổi) phải là thời điểm server
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['updatedAt'])
             || request.resource.data.updatedAt == request.time)

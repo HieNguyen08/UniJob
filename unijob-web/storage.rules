@@ -1,8 +1,13 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
+    // Đăng nhập = thành viên HCMUT đã xác minh, cùng nghĩa với requireVerifiedMember (functions/src/lib/auth.ts): email @hcmut.edu.vn
+    // đã xác minh, đúng một dấu @, không phải tài khoản ẩn danh. Thiếu trường nào trong token cũng bị từ chối. Giữ khớp với firestore.rules.
     function isAuth() {
-      return request.auth != null;
+      return request.auth != null
+        && request.auth.token.get('email_verified', false) == true
+        && request.auth.token.get('email', '').matches('(?i)^[^@\\s]+@hcmut\\.edu\\.vn$')
+        && request.auth.token.get('firebase', {}).get('sign_in_provider', 'anonymous') != 'anonymous';
     }
 
     // Đọc job ở database có tên kirigitejkf8095h (không phải (default)).

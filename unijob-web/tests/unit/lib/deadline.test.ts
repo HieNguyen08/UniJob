@@ -4,6 +4,7 @@ import {
   CREATE_JOB_FALLBACK_ERROR,
   NO_DEADLINE_LABEL,
   PAST_DEADLINE_ERROR,
+  PROFILE_NAME_ERROR,
   createJobErrorMessage,
   deadlineFromDateInput,
   endOfDayVN,
@@ -100,6 +101,10 @@ describe('createJobErrorMessage', () => {
   it('explains a past deadline when the create was denied', () => {
     expect(PAST_DEADLINE_ERROR).toBe('Hạn chót phải từ hôm nay trở đi');
     expect(createJobErrorMessage(denied, '2026-10-16', now)).toBe(PAST_DEADLINE_ERROR);
+  });
+  it('passes on the missing profile name error from createJob', () => {
+    expect(createJobErrorMessage(new Error(PROFILE_NAME_ERROR), '', now)).toBe(PROFILE_NAME_ERROR);
+    expect(PROFILE_NAME_ERROR).toMatch(/hồ sơ/);
   });
   it('is generic for a denial with a valid or empty deadline, and for other errors', () => {
     expect(createJobErrorMessage(denied, '2026-10-17', now)).toBe(CREATE_JOB_FALLBACK_ERROR);

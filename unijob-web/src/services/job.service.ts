@@ -21,15 +21,32 @@ import {
 import { db } from '@/lib/firebase';
 import type { Job, JobCreateInput, JobFilter, Application } from '@/types';
 import { ITEMS_PER_PAGE } from '@/lib/constants';
+import { PROFILE_NAME_ERROR } from '@/lib/deadline';
+import { getUserById } from '@/services/user.service';
 const jobsCollection = collection(db, 'jobs');
 const applicationsCollection = collection(db, 'applications');
+
+/**
+ * Poster name and photo as the rules require them: the anonymous label, or the values currently stored in the
+ * poster's profile (the caller's cached profile may be stale after an edit on another device).
+ */
+async function posterIdentity(
+  jobData: JobCreateInput
+): Promise<Pick<JobCreateInput, 'postedByName' | 'postedByPhoto'>> {
+  if (jobData.isAnonymous) return { postedByName: 'Ẩn danh', postedByPhoto: '' };
+  const profile = await getUserById(jobData.postedBy);
+  if (!profile?.displayName) throw new Error(PROFILE_NAME_ERROR);
+  return { postedByName: profile.displayName, postedByPhoto: profile.photoURL ?? '' };
+}
 
 /**
  * Create a new job
  */
 export async function createJob(jobData: JobCreateInput): Promise<string> {
+  const identity = await posterIdentity(jobData);
   const docRef = await addDoc(jobsCollection, {
     ...jobData,
+    ...identity,
     status: 'open',
     applicants: [],
     assignedTo: [],

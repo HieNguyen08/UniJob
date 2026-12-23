@@ -10,12 +10,14 @@ export const INVITE_FALLBACK_ERROR = 'Không thể gửi lời mời, thử lạ
  * server message: the SDK builds FunctionsError from bare HTTP statuses with message == the code
  * name (function not deployed, wrong region, IAM), which must never reach the toast.
  */
-export const INVITE_CODE_MESSAGES: Readonly<Record<UserFacingCode, string>> = {
+export const INVITE_CODE_MESSAGES: Readonly<Record<UserFacingCode | 'resource-exhausted', string>> = {
   'invalid-argument': 'Lời mời không hợp lệ.',
   'not-found': 'Không tìm thấy công việc hoặc người được mời.',
   'permission-denied': 'Bạn không có quyền gửi lời mời này.',
   'failed-precondition': 'Công việc này không còn nhận ứng viên.',
   unauthenticated: 'Bạn cần đăng nhập để gửi lời mời.',
+  // a bare HTTP 429 (function overloaded); the daily cap has its own server message below
+  'resource-exhausted': 'Hệ thống đang quá tải, vui lòng thử lại sau.',
 };
 
 /**
@@ -29,6 +31,7 @@ export const INVITE_SERVER_MESSAGES: ReadonlySet<string> = new Set([
   'Công việc này không còn nhận ứng viên.',
   'Không tìm thấy người được mời.',
   'Không tìm thấy công việc.',
+  'Bạn đã gửi đủ 20 lời mời hôm nay. Vui lòng thử lại vào ngày mai.',
   'Bạn cần đăng nhập để thực hiện thao tác này.',
 ]);
 

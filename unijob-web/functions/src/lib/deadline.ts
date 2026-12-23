@@ -1,6 +1,6 @@
 import { Timestamp, type DocumentData } from 'firebase-admin/firestore';
 
-// Deadline semantics shared by the expiry scheduler and cancelJob's penalty tiers.
+// Deadline semantics shared by the expiry scheduler, cancelJob's penalty tiers and the daily invite cap.
 
 /** Vietnam has no daylight saving time: always UTC+07:00. */
 const VN_OFFSET_MS = 7 * 3_600_000;
@@ -17,6 +17,11 @@ export function vnDayEndMillis(ts: Timestamp): number {
 /** 00:00 +07:00 of the Vietnam calendar day `ts` falls on, in epoch millis. */
 export function vnDayStartMillis(ts: Timestamp): number {
   return vnDayEndMillis(ts) + 1 - DAY_MS;
+}
+
+/** The Vietnam calendar day `ms` falls on, as 'YYYY-MM-DD'. */
+export function vnDateKey(ms: number): string {
+  return new Date(ms + VN_OFFSET_MS).toISOString().slice(0, 10);
 }
 
 /** True when `ms` is exactly 23:59:59.999 +07:00, the instant the web client stores for a chosen deadline day. */

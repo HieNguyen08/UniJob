@@ -45,6 +45,7 @@ describe('inviteErrorMessage', () => {
     ['not-found', 'Không tìm thấy người được mời.'],
     ['not-found', 'Không tìm thấy công việc.'],
     ['unauthenticated', 'Bạn cần đăng nhập để thực hiện thao tác này.'],
+    ['resource-exhausted', 'Bạn đã gửi đủ 20 lời mời hôm nay. Vui lòng thử lại vào ngày mai.'],
   ])('passes the known server message through for functions/%s: %s', (code, message) => {
     expect(INVITE_SERVER_MESSAGES.has(message)).toBe(true);
     expect(inviteErrorMessage({ code: `functions/${code}`, message })).toBe(message);
@@ -57,6 +58,8 @@ describe('inviteErrorMessage', () => {
     [{ code: 'functions/unauthenticated', message: '' }, 'unauthenticated'],
     [{ code: 'functions/invalid-argument', message: 'INVALID_ARGUMENT' }, 'invalid-argument'],
     [{ code: 'functions/failed-precondition', message: 'failed-precondition' }, 'failed-precondition'],
+    // a bare HTTP 429 (function overloaded) is not the daily cap
+    [{ code: 'functions/resource-exhausted', message: 'resource-exhausted' }, 'resource-exhausted'],
     // an unknown string is never shown, even for a user-facing code
     [{ code: 'functions/not-found', message: 'Thông điệp lạ' }, 'not-found'],
   ] as const)('uses the local Vietnamese message for %j', (err, code) => {
@@ -67,7 +70,7 @@ describe('inviteErrorMessage', () => {
 
   it('has a distinct Vietnamese message for every user-facing code', () => {
     expect(Object.keys(INVITE_CODE_MESSAGES).sort()).toEqual(
-      ['failed-precondition', 'invalid-argument', 'not-found', 'permission-denied', 'unauthenticated'],
+      ['failed-precondition', 'invalid-argument', 'not-found', 'permission-denied', 'resource-exhausted', 'unauthenticated'],
     );
     for (const m of Object.values(INVITE_CODE_MESSAGES)) expect(m).toMatch(/[ạ-ỹđ]/);
   });

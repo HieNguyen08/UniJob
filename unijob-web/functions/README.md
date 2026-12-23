@@ -3,7 +3,7 @@
 Cloud Functions for Firebase v2 (TypeScript, Node 22, region `asia-southeast1`). Every trusted write (money, escrow, completion, work history, reputation, notifications to other users) belongs here, not in the web client.
 
 - `src/config.ts`: `REGION`, `DATABASE_ID` (`kirigitejkf8095h`).
-- `src/admin.ts`: the Admin app and `db` bound to the named database. Firestore triggers must pass `database: DATABASE_ID`.
+- `src/admin.ts`: the Admin app, `db` bound to the named database, and `defaultBucket()` (the project's default Storage bucket). Firestore triggers must pass `database: DATABASE_ID`.
 - `src/lib/`: shared helpers (`requireAuth`, `requireVerifiedMember`, `assertMember`, `writeNotification`, `calculatePlatformFee`, `eventTooOld`, the escrow rules in `payments.ts`, the completion rules in `completion.ts`, and the reputation, counter and cancel rules in `reputation.ts`, `counters.ts` and `cancel.ts`).
 - `src/handlers/`: pure handlers `(db, ids, data)`; they never import `src/admin.ts`, so emulator tests can call them with the guarded emulator db.
 - `src/triggers/`, `src/scheduled/`, `src/callables/`: thin v2 wrappers that bind a handler to an event and pass the Admin `db`.
@@ -25,6 +25,14 @@ firebase-admin is pinned to 14.5.0 (firebase-functions 7.4.0 accepts ^14). `fire
 | `onJobUpdated` | job status -> `cancelled` / `completed` | `job_cancelled` (assigned workers) / `job_completed` (worker and poster) |
 | `expireJobs` | every 30 min, Asia/Ho_Chi_Minh | cancels overdue open jobs, `deadline_expired` (poster) |
 | `sendJobInvite` | callable `{ jobId, workerId }` -> `{ sent }` | `job_invite` (worker) |
+
+Invite cap: a poster can send at most 20 new invites (`INVITE_DAILY_LIMIT`, `src/lib/inviteQuota.ts`) per Vietnam calendar day, across all jobs. The counter `inviteQuotas/{uid}_{YYYY-MM-DD}` and the notification are written in one transaction, so parallel calls cannot exceed the cap. A repeat of the same (job, worker) returns `{ sent: false }`, does not count and never fails because of the cap. Over the cap: `resource-exhausted` with a Vietnamese message; the web client shows it only because the same text is listed in `INVITE_SERVER_MESSAGES` (`src/services/invite.service.ts`), so change both together. `inviteQuotas` has no match in `firestore.rules`, so clients can neither read nor write it.
+
+Each counter has `expiresAt` (7 days after its day ends) for a Firestore TTL policy. Enable it once per project, by hand; without it old counters stay (harmless, one small doc per poster per active day):
+
+```
+gcloud firestore fields ttls update expiresAt --collection-group=inviteQuotas --enable-ttl --database=kirigitejkf8095h
+```
 
 ## Escrow (slice 4)
 
@@ -63,6 +71,14 @@ Penalties: the poster cancelling an in-progress job with an assigned worker gets
 Denied with `failed-precondition`: after the worker reported completion (a trusted `jobCompletions` doc with `workerConfirmed`), and while the payment is `disputed`. An untrusted legacy completion doc does not block.
 
 `scripts/recompute-reputation.mjs` (in `unijob-web/`) backfills every profile's reputation fields and the `jobCounters` markers (markers already equal to the job's state are skipped; it prints how many ratings it excluded). Run it in a quiet window (nobody rating, assigning or completing jobs), review the dry-run, `--apply`, then run the dry-run again: it must plan nothing.
+
+## Job attachments
+
+| Function | Event | Effect |
+|---|---|---|
+| `onJobDeleted` (retried) | `jobs/{jobId}` deleted | deletes every file under `jobs/{jobId}/attachments/` in the default Storage bucket |
+
+The prefix ends with `/`, so job `a` never matches job `ab`, and an unusable job id is skipped without touching the bucket. Safe to rerun: files already gone are ignored, any other failure throws and is retried (events older than 24 hours are logged and dropped). If a job exists at that id again, the files are kept. The function's service account needs permission to list and delete objects in the bucket (e.g. `roles/storage.objectAdmin`), and the default bucket must be the one in the web app's `VITE_FIREBASE_STORAGE_BUCKET`. Jobs deleted before this function was deployed are not cleaned up.
 
 ## Deploying functions
 

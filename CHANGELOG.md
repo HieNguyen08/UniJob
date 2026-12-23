@@ -13,6 +13,8 @@
 - Thông báo phía server: trigger Firestore gửi thông báo khi có đơn ứng tuyển mới, đơn được chấp nhận/từ chối, người làm báo hoàn thành, job bị hủy hoặc hoàn thành; hàm định kỳ (30 phút, giờ Việt Nam) đóng job quá hạn sau khi hết ngày hạn chót; callable `sendJobInvite` cho lời mời. Tên người gửi lấy từ tài khoản Google HCMUT đã xác minh, liên kết trong tiêu đề/tên bị thay bằng "[liên kết]".
 - Ký quỹ phía server: khi job chuyển từ "open" sang "đang làm" (người đăng chấp nhận ứng viên), Cloud Function tạo bản ghi ký quỹ `payments/{jobId}_{người làm}` (chỉ là sổ ghi, chưa chuyển tiền thật) và giải ngân khi job hoàn thành. Người đăng hoặc người làm có thể "Báo tranh chấp" trên trang thanh toán (callable `disputePayment`, lý do 10–500 ký tự); bên kia nhận thông báo.
 - Xác nhận hoàn thành phía server: người làm "Báo hoàn thành" và người đăng "Xác nhận" qua callable `confirmCompletion`. Khi cả hai đã xác nhận, server chuyển job sang "đã hoàn thành", ghi lịch sử làm việc và giải ngân ký quỹ. Người làm xác nhận sau cùng giờ cũng hoàn tất được job.
+- Giới hạn lời mời: mỗi người đăng gửi tối đa 20 lời mời mới mỗi ngày (theo giờ Việt Nam, tính chung mọi job); server đếm trong cùng giao dịch với lúc tạo thông báo nên gọi song song cũng không vượt được, mời lại người đã mời không bị tính. Vượt giới hạn thì ứng dụng báo rõ lý do. Cần bật TTL cho `inviteQuotas.expiresAt` thủ công một lần (xem `unijob-web/functions/README.md`).
+- Khi job bị xoá, Cloud Function `onJobDeleted` tự xoá các tệp đính kèm của job đó trong Storage.
 
 ### Changed
 - Nâng Vite lên 8.3 (bản stable), vá các lỗ hổng high/critical từ `npm audit`, dọn lỗi ESLint.

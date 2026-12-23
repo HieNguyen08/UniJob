@@ -1,10 +1,12 @@
-import type { Firestore } from 'firebase-admin/firestore';
+import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/v2/https';
 import { MSG_JOB_NOT_FOUND } from '../lib/auth.js';
 import type { AuthNameOf } from '../lib/authName.js';
+import { INVITE_DAILY_LIMIT, INVITE_QUOTAS, inviteQuotaFor } from '../lib/inviteQuota.js';
 import { FALLBACK_POSTER_NAME, isDocId, toJobInfo } from '../lib/jobs.js';
 import { messages } from '../lib/messages.js';
-import { writeNotification } from '../lib/notifications.js';
+import { alreadyDelivered, prepareNotification } from '../lib/notifications.js';
+import { currentCount } from '../lib/reputation.js';
 
 export interface SendJobInviteResult {
   sent: boolean;
@@ -16,6 +18,7 @@ export const INVITE_MSG = {
   notPoster: 'Chỉ người đăng việc mới gửi được lời mời.',
   notOpen: 'Công việc này không còn nhận ứng viên.',
   workerNotFound: 'Không tìm thấy người được mời.',
+  dailyLimit: `Bạn đã gửi đủ ${INVITE_DAILY_LIMIT} lời mời hôm nay. Vui lòng thử lại vào ngày mai.`,
 } as const;
 
 /** Label shown instead of the poster's name on anonymous jobs (same text the web client writes). */
@@ -32,12 +35,17 @@ async function senderName(uid: string, job: Record<string, unknown>, authNameOf:
   return (await authNameOf(uid)) || FALLBACK_POSTER_NAME;
 }
 
-/** The poster of an open job invites a worker. One invite per worker per job. */
+/**
+ * The poster of an open job invites a worker. One invite per worker per job, and at most
+ * INVITE_DAILY_LIMIT new invites per poster per Vietnam day: the counter and the notification are written in
+ * one transaction, so parallel calls cannot exceed the cap. A repeat neither counts nor fails, even at the cap.
+ */
 export async function handleSendJobInvite(
   db: Firestore,
   uid: string,
   data: unknown,
   authNameOf: AuthNameOf,
+  now: () => number = Date.now,
 ): Promise<SendJobInviteResult> {
   const { jobId, workerId } = (typeof data === 'object' && data !== null ? data : {}) as Record<string, unknown>;
   if (!isDocId(jobId) || !isDocId(workerId)) throw new HttpsError('invalid-argument', INVITE_MSG.invalid);
@@ -51,12 +59,24 @@ export async function handleSendJobInvite(
     throw new HttpsError('not-found', INVITE_MSG.workerNotFound);
   }
   const fromName = await senderName(uid, jobData, authNameOf);
-  const sent = await writeNotification(db, {
+  const { ref, data: notification } = prepareNotification(db, {
     userId: workerId,
     type: 'job_invite',
     message: messages.jobInvite(fromName, job.title),
     extras: { jobId, jobTitle: job.title, fromName },
     sourceId: `${jobId}_${workerId}`,
   });
-  return { sent };
+  const quota = inviteQuotaFor(uid, now());
+  const quotaRef = db.collection(INVITE_QUOTAS).doc(quota.id);
+  const outcome = await db.runTransaction(async (tx) => {
+    const [existing, counter] = await Promise.all([tx.get(ref), tx.get(quotaRef)]);
+    if (alreadyDelivered(existing)) return 'repeat' as const;
+    const count = currentCount(counter.get('count'));
+    if (count >= INVITE_DAILY_LIMIT) return 'over-limit' as const;
+    tx.set(ref, notification);
+    tx.set(quotaRef, { ...quota.fields, count: count + 1, updatedAt: FieldValue.serverTimestamp() });
+    return 'sent' as const;
+  });
+  if (outcome === 'over-limit') throw new HttpsError('resource-exhausted', INVITE_MSG.dailyLimit);
+  return { sent: outcome === 'sent' };
 }

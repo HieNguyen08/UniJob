@@ -2,7 +2,6 @@ import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/store/authStore';
 import { loginErrorMessage } from '@/lib/loginError';
 import { Briefcase, LogIn } from 'lucide-react';
-import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 export default function Login() {
@@ -23,10 +22,8 @@ export default function Login() {
 
   return (
     <div className="flex min-h-[calc(100vh-8rem)] items-center justify-center bg-[#f5f7fb] px-4 py-8 sm:px-6">
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="grid w-full max-w-5xl overflow-hidden rounded-3xl border border-[#dfe5f0] bg-white shadow-[0_20px_60px_rgba(31,48,87,0.12)] md:grid-cols-[1.1fr_1fr]"
+      <div
+        className="animate-rise-in grid w-full max-w-5xl overflow-hidden rounded-3xl border border-[#dfe5f0] bg-white shadow-[0_20px_60px_rgba(31,48,87,0.12)] md:grid-cols-[1.1fr_1fr]"
       >
         <div className="relative min-h-[280px] bg-slate-800 md:min-h-[560px]">
           <img
@@ -74,7 +71,7 @@ export default function Login() {
             </p>
           </div>
         </div>
-      </motion.div>
+      </div>
     </div>
   );
 }

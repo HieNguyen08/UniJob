@@ -46,3 +46,6 @@ unijob-web/coverage/
 unijob-web/functions/lib/
 unijob-web/functions/coverage/
 *-debug.log
+
+# Vitest report output
+.vitest/

@@ -33,7 +33,7 @@ export async function handleJobDeleted(db: Firestore, bucket: AttachmentBucket, 
     const failures = err.filter((e: { code?: unknown } | undefined) => e?.code !== NOT_FOUND);
     if (failures.length > 0) {
       const first: unknown = failures[0];
-      throw new Error(`onJobDeleted: ${failures.length} attachment(s) of job ${String(jobId)} not deleted: ${first instanceof Error ? first.message : String(first)}`, { cause: first });
+      throw new Error(`onJobDeleted: ${failures.length} attachment(s) of job ${String(jobId)} not deleted: ${first instanceof Error ? first.message : String(first)}`, { cause: err });
     }
   }
   return 'deleted';

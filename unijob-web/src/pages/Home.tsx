@@ -10,6 +10,21 @@ import { formatCurrency } from '@/lib/utils';
 import { NO_DEADLINE_LABEL } from '@/lib/deadline';
 import { useJobStore } from '@/store/jobStore';
 
+function formatRemaining(deadline?: Timestamp | null): string {
+  if (!deadline?.toDate) return NO_DEADLINE_LABEL;
+  const diffMs = deadline.toDate().getTime() - Date.now();
+  if (diffMs <= 0) return 'Hết hạn';
+  const totalMinutes = Math.floor(diffMs / 60_000);
+  if (totalMinutes < 60) return `Còn ${totalMinutes} phút`;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours < 24) {
+    return minutes > 0 ? `Còn ${hours} giờ ${minutes} phút` : `Còn ${hours} giờ`;
+  }
+  const days = Math.floor(hours / 24);
+  return `Còn ${days} ngày`;
+}
+
 export default function Home() {
   const navigate = useNavigate();
   const setFilters = useJobStore((s) => s.setFilters);
@@ -55,21 +70,6 @@ export default function Home() {
   const handleViewAllUrgent = () => {
     setFilters({ isUrgent: true, searchQuery: '' });
     navigate('/jobs');
-  };
-
-  const formatRemaining = (deadline?: Timestamp | null): string => {
-    if (!deadline?.toDate) return NO_DEADLINE_LABEL;
-    const diffMs = deadline.toDate().getTime() - Date.now();
-    if (diffMs <= 0) return 'Hết hạn';
-    const totalMinutes = Math.floor(diffMs / 60_000);
-    if (totalMinutes < 60) return `Còn ${totalMinutes} phút`;
-    const hours = Math.floor(totalMinutes / 60);
-    const minutes = totalMinutes % 60;
-    if (hours < 24) {
-      return minutes > 0 ? `Còn ${hours} giờ ${minutes} phút` : `Còn ${hours} giờ`;
-    }
-    const days = Math.floor(hours / 24);
-    return `Còn ${days} ngày`;
   };
 
   const paymentSuffix = (job: Job): string => {

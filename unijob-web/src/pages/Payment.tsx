@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useAuthStore } from '@/store/authStore';
 import { getPaymentForJob } from '@/services/payment.service';
@@ -84,24 +84,35 @@ export default function Payment() {
   const [submitting, setSubmitting] = useState(false);
 
   const uid = userProfile?.uid ?? '';
-  const loadPayment = useCallback(async () => {
-    if (!jobId) return;
-    try {
-      setLoadError(false);
-      const j = await getJobById(jobId);
-      setJob(j);
-      setPayment(j ? await getPaymentForJob(j, uid) : null);
-    } catch {
-      setPayment(null);
-      setLoadError(true);
-    } finally {
-      setLoading(false);
-    }
-  }, [jobId, uid]);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    void loadPayment();
-  }, [loadPayment]);
+    if (!jobId) return;
+    let cancelled = false;
+    const load = async () => {
+      const j = await getJobById(jobId);
+      return { job: j, payment: j ? await getPaymentForJob(j, uid) : null };
+    };
+    load()
+      .then((data) => {
+        if (cancelled) return;
+        setJob(data.job);
+        setPayment(data.payment);
+        setLoadError(false);
+      })
+      .catch((err) => {
+        console.error('Error loading payment:', err);
+        if (cancelled) return;
+        setPayment(null);
+        setLoadError(true);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [jobId, uid, attempt]);
 
   const reasonError = validateDisputeReason(reason);
 
@@ -113,7 +124,7 @@ export default function Payment() {
       toast.success('Đã gửi báo cáo tranh chấp. Bên kia sẽ được thông báo.');
       setShowDispute(false);
       setReason('');
-      await loadPayment();
+      setAttempt((n) => n + 1);
     } catch (err) {
       toast.error(disputeErrorMessage(err));
     } finally {
@@ -139,7 +150,7 @@ export default function Payment() {
           type="button"
           onClick={() => {
             setLoading(true);
-            void loadPayment();
+            setAttempt((n) => n + 1);
           }}
           className="rounded-lg border border-[var(--color-border)] px-4 py-2 text-sm"
         >

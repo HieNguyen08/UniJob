@@ -16,7 +16,7 @@ Prepare the worktree:
 
 Run:
 6. Call the Workflow tool with `name: "uj-build"` and `args: {worktree: "<absolute path of .worktrees/<topic>>", plan: "<plan path>", branch: "<branch>", tasks: [...], maxRounds: 3}`. When every task marker is already on the branch, pass `tasks: []` and `resume: true`: the workflow then skips straight to full CI and branch review (without `resume`, an empty task list is an error).
-7. When it finishes, write `.worktrees/<topic>/docs/runs/YYYY-MM-DD-<topic>.md` with: status, a table of tasks (id, title, rounds, findings fixed), the CI gate list, Follow-ups (every non-blocking finding with file:line, severity and confidence), and the blocking findings if the run stopped.
+7. When it finishes (the result also carries `headSha`, `refuted`, `unverified` and `gate`), write `.worktrees/<topic>/docs/runs/YYYY-MM-DD-<topic>.md` with: status, a table of tasks (id, title, rounds, findings fixed), the CI gate list, Follow-ups (every non-blocking finding with file:line, severity and confidence), Refuted findings with their evidence, Not verified (every `unverified` item), the final gate table, and the blocking findings if the run stopped.
 8. Commit the report in the worktree: `node scripts/ci-local.mjs --quick` (from the worktree), then `git -C .worktrees/<topic> commit -m "docs: add <topic> build report"`.
 9. Tell the human the outcome:
    - `done` → next step `/uj-ship <topic>`.

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// UniJob local CI. Same script runs in GitHub Actions. See CLAUDE.md "CI".
-import { spawnSync } from 'node:child_process';
+// UniJob local CI: the only CI while the GitHub workflow is disabled. See CLAUDE.md "CI".
+// Independent gates run in parallel (scripts/ci/schedule.mjs); UJ_CI_JOBS=1 forces one at a time.
+import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -8,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { budgetCheck, coveragePctByFile, coverageViolations, entryChunkFromHtml, findSecrets, findSecretsInPatch, functionsAffected, isShellSafePath, toRepoRelative } from './ci/checks.mjs';
 import { changedFiles, git, mergeBase, repoRoot, workingTreeFingerprint } from './ci/git.mjs';
+import { jobLimit, runTasks } from './ci/schedule.mjs';
 
 const mode = process.argv.includes('--full') ? 'full' : 'quick';
 const updateBudget = process.argv.includes('--update-budget');
@@ -28,86 +30,101 @@ const quote = (f) => `"${f}"`;
 const unsafeFiles = (files) => files.filter((f) => !isShellSafePath(f));
 const unsafeResult = (files) => ({ ok: false, summary: unsafeFiles(files).map((f) => `unsafe file name for shell: ${f}`).join('\n'), files: unsafeFiles(files) });
 
+const RUN_TIMEOUT_MS = 15 * 60 * 1000;
+
 function run(cmd, cwd = web) {
-  const r = spawnSync(cmd, {
-    cwd,
-    shell: true,
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-    timeout: 15 * 60 * 1000,
-    env: { ...process.env, FORCE_COLOR: '0', CI: '1' },
+  return new Promise((resolve) => {
+    const child = spawn(cmd, { cwd, shell: true, env: { ...process.env, FORCE_COLOR: '0', CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const chunks = [];
+    let error;
+    child.stdout.on('data', (d) => chunks.push(d));
+    child.stderr.on('data', (d) => chunks.push(d));
+    const timer = setTimeout(() => {
+      error = new Error(`timed out after ${RUN_TIMEOUT_MS / 60000} minutes`);
+      // shell: true — on Windows kill() only ends cmd.exe, so end the whole tree
+      if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' });
+      else child.kill('SIGKILL');
+    }, RUN_TIMEOUT_MS);
+    child.on('error', (e) => { error = e; });
+    child.on('close', (status) => {
+      clearTimeout(timer);
+      const out = `${Buffer.concat(chunks).toString('utf8')}${error ? `\nspawn error: ${error.message}` : ''}`;
+      resolve({ ok: status === 0 && !error, status, error, tail: out.trim().split('\n').slice(-40).join('\n') });
+    });
   });
-  const spawnError = r.error ? `\nspawn error: ${r.error.message}` : '';
-  const out = `${r.stdout ?? ''}${r.stderr ?? ''}${spawnError}`;
-  return { ok: r.status === 0 && !r.error, status: r.status, error: r.error, tail: out.trim().split('\n').slice(-40).join('\n') };
 }
 
-const gates = [];
-function gate(name, fn) {
+const tasks = [];
+/** Declares a gate. `opts.after`: gates it needs finished first; `opts.lock`: gates that must not overlap. */
+function gate(name, fn, opts = {}) {
+  tasks.push({ name, ...opts, run: () => runGate(name, fn) });
+}
+
+async function runGate(name, fn) {
   const started = performance.now();
   let res;
   try {
-    res = fn();
+    res = await fn();
   } catch (err) {
     res = { ok: false, summary: String(err?.stack ?? err) };
   }
   const entry = { name, ok: res.ok, skipped: Boolean(res.skipped), summary: res.summary ?? '', files: res.files ?? [], ms: Math.round(performance.now() - started) };
-  gates.push(entry);
   console.log(`${entry.ok ? 'PASS' : 'FAIL'}  ${name}${entry.skipped ? ' (skipped)' : ''}  ${entry.ms}ms`);
   if (!entry.ok) console.log(entry.summary.split('\n').map((l) => `      ${l}`).join('\n'));
+  return entry;
 }
 
 console.log(`ci-local --${mode}  (${changed.length} changed files vs ${base.slice(0, 12)})`);
 
-gate('typecheck', () => {
-  const r = run('npx tsc -b');
+gate('typecheck', async () => {
+  const r = await run('npx tsc -b');
   return { ok: r.ok, summary: r.tail };
 });
 
-gate('functions-typecheck', () => {
+gate('functions-typecheck', async () => {
   if (mode === 'quick' && !fnAffected) return { ok: true, skipped: true, summary: 'no functions changes' };
   // full also builds, proving the predeploy step emits lib/
-  const r = run(mode === 'full' ? 'npm run typecheck && npm run build' : 'npm run typecheck', fnDir);
+  const r = await run(mode === 'full' ? 'npm run typecheck && npm run build' : 'npm run typecheck', fnDir);
   return { ok: r.ok, summary: r.tail };
 });
 
-gate('lint', () => {
+gate('lint', async () => {
   if (mode === 'quick' && webTs.length === 0) return { ok: true, skipped: true, summary: 'no changed TS files' };
   if (mode === 'quick' && unsafeFiles(webTs).length) return unsafeResult(webTs);
-  const r = run(mode === 'full' ? 'npx eslint .' : `npx eslint ${webTs.map(quote).join(' ')}`);
+  const r = await run(mode === 'full' ? 'npx eslint .' : `npx eslint ${webTs.map(quote).join(' ')}`);
   return { ok: r.ok, summary: r.tail, files: webTs };
 });
 
-gate('unit-tests', () => {
+gate('unit-tests', async () => {
   if (mode === 'quick') {
     if (webSrc.length === 0) return { ok: true, skipped: true, summary: 'no changed src or unit test files' };
     if (unsafeFiles(webSrc).length) return unsafeResult(webSrc);
-    const r = run(`npx vitest related --run --project unit --passWithNoTests ${webSrc.map(quote).join(' ')}`);
+    const r = await run(`npx vitest related --run --project unit --passWithNoTests ${webSrc.map(quote).join(' ')}`);
     return { ok: r.ok, summary: r.tail, files: webSrc };
   }
-  const r = run('npx vitest run --project unit --coverage');
+  const r = await run('npx vitest run --project unit --coverage');
   return { ok: r.ok, summary: r.tail };
 });
 
-gate('functions-tests', () => {
+gate('functions-tests', async () => {
   if (mode === 'quick') {
     if (!fnAffected) return { ok: true, skipped: true, summary: 'no functions changes' };
     // unit project only: emulator tests need Java and a ~10 s emulator boot, so they run in --full
-    const r = run('npm test', fnDir);
+    const r = await run('npm test', fnDir);
     return { ok: r.ok, summary: `unit only; emulator tests run in --full\n${r.tail}` };
   }
-  const r = run('npm run test:functions'); // in unijob-web: Firestore emulator + all projects + coverage
+  const r = await run('npm run test:functions'); // in unijob-web: Firestore emulator + all projects + coverage
   return { ok: r.ok, summary: r.tail };
-});
+}, { lock: 'emulator' });
 
-gate('tooling-tests', () => {
+gate('tooling-tests', async () => {
   if (mode === 'quick' && !toolingChanged) return { ok: true, skipped: true, summary: 'no tooling changes' };
-  const r = run('node --test "tests/tooling/**/*.test.mjs"', root);
+  const r = await run('node --test "tests/tooling/**/*.test.mjs"', root);
   return { ok: r.ok, summary: r.tail };
 });
 
 if (mode === 'full') {
-  gate('coverage', () => {
+  gate('coverage', async () => {
     const summaryPaths = [join(web, 'coverage', 'coverage-summary.json'), join(fnDir, 'coverage', 'coverage-summary.json')];
     const missing = summaryPaths.filter((p) => !existsSync(p));
     if (missing.length) return { ok: false, summary: `${missing.map((p) => toRepoRelative(p, root)).join(', ')} missing — did unit-tests or functions-tests fail?` };
@@ -119,19 +136,19 @@ if (mode === 'full') {
       summary: bad.length ? bad.map((b) => `${b.file}: ${b.pct}% < 70%`).join('\n') : 'changed in-scope files meet 70% lines',
       files: bad.map((b) => b.file),
     };
-  });
+  }, { after: ['unit-tests', 'functions-tests'] });
 
-  gate('rules-tests', () => {
-    const r = run('npx firebase emulators:exec --only firestore,storage --project demo-unijob "npx vitest run --project rules"');
+  gate('rules-tests', async () => {
+    const r = await run('npx firebase emulators:exec --only firestore,storage --project demo-unijob "npx vitest run --project rules"');
+    return { ok: r.ok, summary: r.tail };
+  }, { lock: 'emulator' });
+
+  gate('build', async () => {
+    const r = await run('npx vite build');
     return { ok: r.ok, summary: r.tail };
   });
 
-  gate('build', () => {
-    const r = run('npx vite build');
-    return { ok: r.ok, summary: r.tail };
-  });
-
-  gate('bundle-budget', () => {
+  gate('bundle-budget', async () => {
     const assets = join(web, 'dist', 'assets');
     const htmlPath = join(web, 'dist', 'index.html');
     const entry = existsSync(htmlPath) ? entryChunkFromHtml(readFileSync(htmlPath, 'utf8')) : null;
@@ -142,18 +159,20 @@ if (mode === 'full') {
     const { entryGzipBytes } = JSON.parse(readFileSync(budgetPath, 'utf8'));
     const { ok, limit } = budgetCheck(bytes, entryGzipBytes);
     return { ok, summary: `entry gzip ${bytes} B (baseline ${entryGzipBytes} B, limit ${limit} B)` };
-  });
+  }, { after: ['build'] });
 
-  gate('npm-audit', () => {
-    const webAudit = run('npm audit --omit=dev --audit-level=high');
-    const fnAudit = run('npm audit --omit=dev --audit-level=high', fnDir);
+  gate('npm-audit', async () => {
+    const [webAudit, fnAudit] = await Promise.all([
+      run('npm audit --omit=dev --audit-level=high'),
+      run('npm audit --omit=dev --audit-level=high', fnDir),
+    ]);
     return { ok: webAudit.ok && fnAudit.ok, summary: `web:
 ${webAudit.tail}
 functions:
 ${fnAudit.tail}` };
   });
 
-  gate('secret-scan', () => {
+  gate('secret-scan', async () => {
     const scannable = changed.filter((f) => statSync(join(root, f)).size < 1_000_000);
     const tooBig = changed.filter((f) => !scannable.includes(f));
     const hits = [];
@@ -177,7 +196,7 @@ ${fnAudit.tail}` };
           mkdirSync(dirname(join(scanDir, f)), { recursive: true });
           copyFileSync(join(root, f), join(scanDir, f));
         }
-        const r = run(`docker run --rm -v "${scanDir}:/scan" ghcr.io/gitleaks/gitleaks:v8.21.2 dir /scan --no-banner --redact`, root);
+        const r = await run(`docker run --rm -v "${scanDir}:/scan" ghcr.io/gitleaks/gitleaks:v8.21.2 dir /scan --no-banner --redact`, root);
         if (r.ok) {
           gitleaks = 'gitleaks: clean';
         } else if (r.error || [125, 126, 127].includes(r.status)) {
@@ -194,6 +213,10 @@ ${fnAudit.tail}` };
     return { ok: hits.length === 0, summary: [...hits, gitleaks, ...(tooBig.length ? [`skipped (>=1 MB): ${tooBig.join(', ')}`] : [])].join('\n'), files: hits.map((h) => h.split(':')[0]) };
   });
 }
+
+const limit = jobLimit();
+console.log(`running ${tasks.length} gates, up to ${limit} at once`);
+const gates = await runTasks(tasks, limit);
 
 if (updateBudget) fingerprint = workingTreeFingerprint(root); // budget.json itself changed
 const ok = gates.every((g) => g.ok);

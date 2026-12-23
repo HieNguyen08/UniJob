@@ -3,6 +3,7 @@
     "allow": [
       "Bash(node scripts/ci-local.mjs:*)",
       "Bash(node --test:*)",
+      "Bash(node scripts/uj-merge.mjs * --dry-run)",
       "Bash(npm ci:*)",
       "Bash(npm run:*)",
       "Bash(npx vitest:*)",

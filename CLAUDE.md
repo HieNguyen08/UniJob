@@ -6,7 +6,7 @@ Campus task marketplace for HCMUT (React 19 + TypeScript + Vite 8 + Tailwind v4 
 - `unijob-web/` — the web app (all npm commands run here). `src/services/*` own Firestore access; pages stay thin; types live in `src/types`.
 - `unijob-web/firestore.rules` — Firestore uses the named database `kirigitejkf8095h`. Tests: `unijob-web/tests/unit/` (vitest unit), `unijob-web/tests/rules/` (rules, emulator, project `demo-unijob`), `tests/tooling/` (node:test for `scripts/` and `.claude/` hooks).
 - `unijob-web/functions/` — Cloud Functions v2 (TS, Node 22, region `asia-southeast1`), its own package (`npm ci` there too). `src/admin.ts` binds the Admin SDK to `kirigitejkf8095h`; helpers in `src/lib/`. Tests: `functions/tests/unit` (no emulator) and `functions/tests/emulator`. Deploy notes: `unijob-web/functions/README.md`.
-- `scripts/ci-local.mjs` — local CI (same as GitHub Actions). `ci/` — budgets, the coverage legacy list, and `last-run.json` (gitignored).
+- `scripts/ci-local.mjs` — local CI, the only CI for now (see CI). `scripts/uj-merge.mjs` — merges a PR on local evidence. `ci/` — budgets, the coverage legacy list, and `last-run.json` (gitignored).
 - `.claude/` — agent team (`agents/uj-*`), pipeline commands (`commands/uj-*`), the `uj-build` workflow, and guard hooks.
 - `docs/specs`, `docs/plans`, `docs/runs` — pipeline artifacts.
 
@@ -19,10 +19,18 @@ Campus task marketplace for HCMUT (React 19 + TypeScript + Vite 8 + Tailwind v4 
 - Dev: `cd unijob-web && npm run dev`
 - Unit tests: `npm test` · Rules tests: `npm run test:rules` (needs Java ≥ 11)
 - Functions: `cd unijob-web/functions && npm test` (unit) · `cd unijob-web && npm run test:functions` (unit + emulator + coverage, needs Java ≥ 11)
-- CI: `node scripts/ci-local.mjs --quick` (per task) · `--full` (before push; also in GitHub Actions)
+- CI: `node scripts/ci-local.mjs --quick` (per task) · `--full` (before push)
+- Merge: `node scripts/uj-merge.mjs <pr> [--dry-run]` from the worktree that holds the branch
+
+## CI
+- The GitHub workflow `CI` is disabled (`gh workflow disable CI`, December 2026: Actions quota used up), so no PR gets a check. The green local `--full` run on the exact tree is the merge evidence. Re-enable with `gh workflow enable CI`; `.github/workflows/ci.yml` is unchanged and runs the same script.
+- Never write "CI passed" in a PR; write "local `--full` green" with the gate list.
+- Gates run in parallel up to a limit taken from free memory (`scripts/ci/schedule.mjs`). `UJ_CI_JOBS=1` runs them one by one, `UJ_CI_JOBS=4` forces four. Emulator gates never overlap because they share ports.
 
 ## Pipeline (how every change is made)
 `/uj-brainstorm <idea>` → spec ⛔ gate 1 → `/uj-plan <spec>` → plan ⛔ gate 2 → `/uj-build <plan>` (worktree, review/fix loop, full CI) → `/uj-ship <topic>` ⛔ gate 3 → PR. `/uj-status` shows where things stand.
+`/uj-auto <goal>` runs the same stages without the three human gates, for when the owner delegates decisions and merging.
+Inside `uj-build`: per-task reviewers see the plan; branch reviewers and the final gate are blind (diff only). `uj-adversarial-reviewer` tries to disprove blocking findings before they are fixed, and all reviewers re-read the diff after the last fix.
 Spec, plan and code for a topic live on one branch `<type>/<topic>` cut from main.
 
 ## Rules

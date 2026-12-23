@@ -30,8 +30,16 @@ vi.mock('@/services/payment.service', () => {
   throw new Error('job.service must not import payment.service (the server creates the escrow)');
 });
 
-import { addDoc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
-import { acceptApplication, applyForJob, createJob, hasAppliedToJob, updateApplicationStatus } from '@/services/job.service';
+import { addDoc, getDoc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
+import {
+  acceptApplication,
+  applicationsErrorMessage,
+  applyForJob,
+  createJob,
+  hasAppliedToJob,
+  subscribeToJobApplications,
+  updateApplicationStatus,
+} from '@/services/job.service';
 import { PROFILE_NAME_ERROR } from '@/lib/deadline';
 
 const snap = (exists: boolean, data: Record<string, unknown> = {}) => ({ exists: () => exists, data: () => data });
@@ -217,5 +225,33 @@ describe('updateApplicationStatus', () => {
     expect(updateDoc).toHaveBeenCalledTimes(1);
     expect(getDoc).not.toHaveBeenCalled();
     expect(addDoc).not.toHaveBeenCalled();
+  });
+});
+
+describe('subscribeToJobApplications', () => {
+  it('passes applications on and returns the unsubscribe function', () => {
+    const unsub = vi.fn();
+    vi.mocked(onSnapshot).mockReturnValue(unsub as never);
+    const onUpdate = vi.fn();
+    expect(subscribeToJobApplications('j1', onUpdate, vi.fn())).toBe(unsub);
+    const next = vi.mocked(onSnapshot).mock.calls[0][1] as unknown as (s: unknown) => void;
+    next({ docs: [{ id: 'j1_u', data: () => ({ status: 'pending' }) }] });
+    expect(onUpdate).toHaveBeenCalledWith([{ id: 'j1_u', status: 'pending' }]);
+  });
+  it('reports a listener failure', () => {
+    const onError = vi.fn();
+    subscribeToJobApplications('j1', vi.fn(), onError);
+    const fail = vi.mocked(onSnapshot).mock.calls[0][2] as unknown as (e: Error) => void;
+    const err = new Error('boom');
+    fail(err);
+    expect(onError).toHaveBeenCalledWith(err);
+  });
+});
+
+describe('applicationsErrorMessage', () => {
+  it('says when access is denied, and otherwise asks to check the network', () => {
+    expect(applicationsErrorMessage({ code: 'permission-denied' })).toContain('không có quyền');
+    expect(applicationsErrorMessage(new Error('raw'))).toBe('Không tải được danh sách ứng viên. Kiểm tra kết nối mạng rồi thử lại.');
+    expect(applicationsErrorMessage(null)).toContain('Không tải được');
   });
 });

@@ -10,6 +10,22 @@ export function workStatus(jobStatus: JobStatus, completion: Confirmations | nul
   return completion?.workerConfirmed && !completion.posterConfirmed ? 'pending' : 'in-progress';
 }
 
+/** Opens the job page, which shows either the rating form or the rating already sent; the wording fits both. */
+export const OPEN_RATING_LABEL = 'Mở phần đánh giá';
+
+/** Main action on a "Việc tôi nhận" card. canRate: the job page has a rating card for this user (ratingTarget). */
+export function receivedActionLabel(status: WorkStatus, canRate: boolean): string | undefined {
+  if (status === 'in-progress') return 'Báo cáo hoàn thành';
+  return status === 'completed' && canRate ? OPEN_RATING_LABEL : undefined;
+}
+
+/** Main action on a "Việc tôi đăng" card. */
+export function postedActionLabel(status: WorkStatus, pendingApplicants: number, canRate: boolean): string | undefined {
+  if (status === 'finding') return `Xem ${pendingApplicants} ứng viên`;
+  if (status === 'pending') return 'Kiểm tra & Xác nhận';
+  return status === 'completed' && canRate ? OPEN_RATING_LABEL : undefined;
+}
+
 export function postedSubtitle(workerName: string | null, createdAt: { toDate: () => Date } | null | undefined): string {
   if (workerName) return `Người làm: ${workerName}`;
   if (!createdAt) return 'Chưa có người làm';

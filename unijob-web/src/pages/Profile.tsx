@@ -9,7 +9,7 @@ import { getCompletedWork } from '@/services/workHistory.service';
 import { computeGamification } from '@/services/gamification.service';
 import { FACULTIES, LEVELS } from '@/lib/constants';
 import { MAX_PHONE, MAX_STUDENT_ID } from '@/lib/privateProfile';
-import { averageRating, jobStatusLabel, profileJobs } from '@/lib/profile';
+import { averageRating, jobStatusLabel, profileEdit, profileForm, profileJobs } from '@/lib/profile';
 import type { Job, Rating } from '@/types';
 import type { PublicUser, User } from '@/types/user';
 import {
@@ -32,17 +32,6 @@ import {
 import toast from 'react-hot-toast';
 
 type ActivityTab = 'all' | 'completed' | 'reviews';
-
-function profileForm(user: User | null) {
-  return {
-    faculty: user?.faculty || '',
-    department: user?.department || '',
-    studentId: user?.studentId || '',
-    phone: user?.phone || '',
-    bio: user?.bio || '',
-    skills: user?.skills?.join(', ') || '',
-  };
-}
 
 function formatDate(timestamp: unknown): string {
   if (!timestamp || typeof timestamp !== 'object') return 'N/A';
@@ -181,18 +170,13 @@ function ProfileInner() {
   const rating = averageRating(displayProfile!);
 
   const handleSave = async () => {
+    const edit = profileEdit(form, userProfile);
+    if ('error' in edit) {
+      toast.error(edit.error);
+      return;
+    }
     try {
-      await updateUserProfile(userProfile.uid, {
-        faculty: form.faculty,
-        department: form.department,
-        studentId: form.studentId,
-        phone: form.phone,
-        bio: form.bio,
-        skills: form.skills
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean),
-      });
+      await updateUserProfile(userProfile.uid, edit.data);
       await refreshProfile();
       setIsEditing(false);
       toast.success('Cập nhật profile thành công!');

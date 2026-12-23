@@ -161,14 +161,33 @@ export async function applyForJob(
     throw new Error(ALREADY_APPLIED_MESSAGE);
   }
   // The rules compare the name and photo with the profile as stored now, not with the caller's cached copy.
-  const profile = await getUserById(applicantId);
+  const identity = await applicantIdentity(applicantId);
+  try {
+    await commitApplication(jobId, applicantId, message, identity);
+  } catch (error) {
+    // The server may have written the name between the read and the commit (first minutes of a new profile).
+    if ((error as { code?: unknown }).code !== 'permission-denied') throw error;
+    const now = await applicantIdentity(applicantId).catch(() => identity);
+    if (now.applicantName === identity.applicantName && now.applicantPhoto === identity.applicantPhoto) throw error;
+    await commitApplication(jobId, applicantId, message, now);
+  }
+  return applicationId;
+}
+
+type ApplicantIdentity = Pick<Application, 'applicantName' | 'applicantPhoto'>;
+
+async function applicantIdentity(uid: string): Promise<ApplicantIdentity> {
+  const profile = await getUserById(uid);
+  return { applicantName: profile?.displayName ?? '', applicantPhoto: profile?.photoURL ?? '' };
+}
+
+async function commitApplication(jobId: string, applicantId: string, message: string, identity: ApplicantIdentity): Promise<void> {
   // Atomic: đơn ứng tuyển + applicants của job cùng thành công hoặc cùng thất bại
   const batch = writeBatch(db);
-  batch.set(appRef, {
+  batch.set(doc(db, 'applications', `${jobId}_${applicantId}`), {
     jobId,
     applicantId,
-    applicantName: profile?.displayName ?? '',
-    applicantPhoto: profile?.photoURL ?? '',
+    ...identity,
     message,
     status: 'pending',
     createdAt: serverTimestamp(),
@@ -179,8 +198,6 @@ export async function applyForJob(
     updatedAt: serverTimestamp(),
   });
   await batch.commit();
-
-  return applicationId;
 }
 
 /**

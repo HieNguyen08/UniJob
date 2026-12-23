@@ -9,7 +9,7 @@ Cloud Functions for Firebase v2 (TypeScript, Node 22, region `asia-southeast1`).
 - `src/triggers/`, `src/scheduled/`, `src/callables/`: thin v2 wrappers that bind a handler to an event and pass the Admin `db`.
 - `tests/unit/`: Vitest, no emulator (`npm test`).
 - `tests/emulator/`: Vitest against the Firestore and Auth emulators. Run from `unijob-web/` with `npm run test:functions` (needs Java ≥ 11). Project is always `demo-unijob`.
-- Notification sender names come only from a verified `@hcmut.edu.vn` account: its Google provider name (when the provider email is the same HCMUT address), else the email's local part (`authNameOf`, `src/lib/authName.ts`). Never from names stored in Firestore (older docs may hold forged ones: `applicantName`, `postedByName`, `users/{uid}.displayName`) or the top-level Auth `displayName` (`updateProfile`).
+- Notification sender names come only from a verified `@hcmut.edu.vn` account: its Google provider name (when the provider email is the same HCMUT address), else the email's local part without a `+tag` (`authNameOf`, `src/lib/authName.ts`). Never from names stored in Firestore (older docs may hold forged ones: `applicantName`, `postedByName`, `users/{uid}.displayName`) or the top-level Auth `displayName` (`updateProfile`).
 
 Install: `npm ci` here as well as in `unijob-web/`.
 
@@ -78,7 +78,7 @@ Denied with `failed-precondition`: after the worker reported completion (a trust
 |---|---|---|
 | `onUserWritten` (retried) | `users/{userId}` written | sets `displayName` and `photoURL` from the Auth record when the profile is new, a stub was just completed, or the name is empty |
 
-Same trust rule as notification names (`identityFromUserRecord`, `src/lib/authIdentity.ts`): the Google provider entry with the account's own verified HCMUT email, else the email's local part and no photo. Clients cannot write either field. The trigger compares with the stored doc and writes only what differs; its own write matches none of the three conditions, so it does not loop. A uid without a verified HCMUT account is skipped; any other Auth failure throws and is retried. Until it has run (seconds after the first sign-in) a non-anonymous job is refused with a message to retry, and an application carries an empty name.
+Same trust rule as notification names (`identityFromUserRecord`, `src/lib/authIdentity.ts`): the Google provider entry with the account's own verified HCMUT email, else the email's local part (without a `+tag`) and no photo. Clients cannot write either field. The trigger compares with the stored doc and writes only what differs; its own write matches none of the three conditions, so it does not loop. A uid without a verified HCMUT account is skipped; any other Auth failure throws and is retried. Until it has run (seconds after the first sign-in) a non-anonymous job is refused with a message to retry, and an application carries an empty name.
 
 `scripts/migrate-private-profiles.mjs` (in `unijob-web/`) applies the same rule to existing profiles and moves `email`, `phone`, `studentId` and `bookmarks` to `userPrivate/{uid}`. Dry-run by default.
 

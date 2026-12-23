@@ -33,7 +33,9 @@ export async function handleUserWritten(
   const ref = db.collection('users').doc(uid);
   const stored = (await ref.get()).data();
   if (!stored) return 'skipped';
-  if (stored.displayName === identity.displayName && (stored.photoURL ?? '') === identity.photoURL) return 'unchanged';
+  // a missing photo counts as '' in the rules, a stored null does not
+  const photo: unknown = stored.photoURL === undefined ? '' : stored.photoURL;
+  if (stored.displayName === identity.displayName && photo === identity.photoURL) return 'unchanged';
   await ref.update({ ...identity });
   return 'updated';
 }

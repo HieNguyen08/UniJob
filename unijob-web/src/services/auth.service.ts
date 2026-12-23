@@ -91,8 +91,11 @@ export function onAuthChanged(callback: (user: FirebaseUser | null) => void) {
  * empty fields (saving the profile form would then erase them).
  */
 export async function getCurrentUserProfile(uid: string): Promise<User | null> {
-  const [userSnap, privateSnap] = await Promise.all([getDoc(doc(db, 'users', uid)), getDoc(doc(db, 'userPrivate', uid))]);
+  // One after the other, users first: the migration moves the values from users to userPrivate, so reading both at
+  // once could miss them in both.
+  const userSnap = await getDoc(doc(db, 'users', uid));
   if (!userSnap.exists()) return null;
+  const privateSnap = await getDoc(doc(db, 'userPrivate', uid));
   const account = auth.currentUser?.uid === uid ? auth.currentUser : null;
   return mergeOwnProfile(uid, userSnap.data(), privateSnap.data(), account);
 }

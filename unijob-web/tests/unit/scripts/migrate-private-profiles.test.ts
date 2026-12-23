@@ -62,6 +62,14 @@ describe('planPrivateProfile: name and photo', () => {
   it('fills an empty name of a stub', () => {
     expect(plan({ user: { uid: 'u1', stub: true, photoURL: PUBLIC.photoURL } }).setPublic).toEqual({ displayName: 'Nguyễn Văn An' });
   });
+  it('repairs a null photo (the rules compare with an empty string) and leaves a missing one', () => {
+    const noPhoto = { ...account, providerData: [{ ...account.providerData[0], photoURL: null }] };
+    expect(plan({ account: noPhoto, user: { ...PUBLIC, photoURL: null } }).setPublic).toEqual({ photoURL: '' });
+    expect(plan({ account: noPhoto, user: { uid: 'u1', displayName: PUBLIC.displayName } }).setPublic).toEqual({});
+  });
+  it('repairs a null name', () => {
+    expect(plan({ user: { ...PUBLIC, displayName: null } }).setPublic).toEqual({ displayName: 'Nguyễn Văn An' });
+  });
   it.each([['no Auth account', null], ['an unverified account', { ...account, emailVerified: false }]])(
     '%s: private fields still move, the name is left for manual review', (_label, acc) => {
       const p = plan({ account: acc });

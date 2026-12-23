@@ -129,6 +129,55 @@ describe('applyForJob', () => {
   it('surfaces a commit failure', async () => {
     batchOps.commit.mockRejectedValue(new Error('denied'));
     await expect(applyForJob('j1', 'u1', 'm')).rejects.toThrow('denied');
+    expect(batchOps.commit).toHaveBeenCalledTimes(1);
+  });
+
+  describe('when the commit is denied', () => {
+    const denied = () => Object.assign(new Error('denied'), { code: 'permission-denied' });
+    /** The profile returned by each successive read; the last one repeats. */
+    const profiles = (...reads: Record<string, unknown>[]) => {
+      let n = 0;
+      vi.mocked(getDoc).mockImplementation((async (ref: { _path: string }) =>
+        ref._path === 'users/u1' ? snap(true, reads[Math.min(n++, reads.length - 1)]) : snap(false)) as never);
+    };
+    it.each([['name', { displayName: 'An' }], ['photo', { photoURL: 'https://x.co/a.png' }]])('retries once with a profile %s written meanwhile', async (_label, now) => {
+      profiles({}, now);
+      batchOps.commit.mockRejectedValueOnce(denied());
+      await expect(applyForJob('j1', 'u1', 'm')).resolves.toBe('j1_u1');
+      expect(batchOps.commit).toHaveBeenCalledTimes(2);
+      expect(batchOps.set.mock.calls.map((c) => [c[1].applicantName, c[1].applicantPhoto])).toEqual([
+        ['', ''], ['displayName' in now ? 'An' : '', 'photoURL' in now ? 'https://x.co/a.png' : ''],
+      ]);
+    });
+    it('does not retry when the profile is unchanged', async () => {
+      profiles({ displayName: 'An' });
+      const error = denied();
+      batchOps.commit.mockRejectedValue(error);
+      await expect(applyForJob('j1', 'u1', 'm')).rejects.toBe(error);
+      expect(batchOps.commit).toHaveBeenCalledTimes(1);
+    });
+    it('retries only once', async () => {
+      profiles({}, { displayName: 'A' }, { displayName: 'B' });
+      batchOps.commit.mockRejectedValue(denied());
+      await expect(applyForJob('j1', 'u1', 'm')).rejects.toThrow('denied');
+      expect(batchOps.commit).toHaveBeenCalledTimes(2);
+    });
+    it('does not re-read the profile for another failure', async () => {
+      profiles({}, { displayName: 'An' });
+      batchOps.commit.mockRejectedValue(Object.assign(new Error('offline'), { code: 'unavailable' }));
+      await expect(applyForJob('j1', 'u1', 'm')).rejects.toThrow('offline');
+      expect(batchOps.commit).toHaveBeenCalledTimes(1);
+    });
+    it('reports the denial when the second profile read fails', async () => {
+      let n = 0;
+      vi.mocked(getDoc).mockImplementation((async (ref: { _path: string }) => {
+        if (ref._path !== 'users/u1') return snap(false);
+        if (n++ > 0) throw new Error('offline');
+        return snap(true, {});
+      }) as never);
+      batchOps.commit.mockRejectedValue(denied());
+      await expect(applyForJob('j1', 'u1', 'm')).rejects.toThrow('denied');
+    });
   });
 });
 

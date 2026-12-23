@@ -80,3 +80,24 @@ describe('login', () => {
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(NOT_MEMBER_ERROR);
   });
 });
+
+describe('refreshProfile', () => {
+  it.each([
+    ['after logout', null, null],
+    ["in another user's session", { ...member, uid: 'u2' }, { uid: 'u2', displayName: 'Other' }],
+  ])('a refresh that ends late does not restore the old profile %s', async (_label, firebaseUser, userProfile) => {
+    useAuthStore.setState({ firebaseUser: member as never });
+    let answer!: (snap: unknown) => void;
+    vi.mocked(getDoc).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }) as never);
+    const refresh = useAuthStore.getState().refreshProfile();
+    useAuthStore.setState({ firebaseUser: firebaseUser as never, userProfile: userProfile as never });
+    answer({ exists: () => true, id: 'u1', data: () => ({ displayName: 'Old' }) });
+    await refresh;
+    expect(useAuthStore.getState().userProfile).toEqual(userProfile);
+  });
+  it('updates the profile of the same user', async () => {
+    useAuthStore.setState({ firebaseUser: member as never });
+    await useAuthStore.getState().refreshProfile();
+    expect(useAuthStore.getState().userProfile).toMatchObject({ uid: 'u1', displayName: 'U' });
+  });
+});

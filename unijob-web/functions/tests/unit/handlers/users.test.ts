@@ -38,6 +38,13 @@ describe('handleUserWritten', () => {
     identityOf.mockResolvedValueOnce({ displayName: 'An', photoURL: '' });
     await expect(handleUserWritten(dbWith({ displayName: 'An' }), 'u1', undefined, {}, identityOf)).resolves.toBe('unchanged');
   });
+  it('repairs a null photo and a null name: the rules compare with a string', async () => {
+    identityOf.mockResolvedValueOnce({ displayName: 'An', photoURL: '' });
+    await expect(handleUserWritten(dbWith({ displayName: null, photoURL: null }), 'u1', undefined, { displayName: null }, identityOf)).resolves.toBe('updated');
+    expect(update).toHaveBeenCalledExactlyOnceWith({ displayName: 'An', photoURL: '' });
+    identityOf.mockResolvedValueOnce({ displayName: 'An', photoURL: '' });
+    await expect(handleUserWritten(dbWith({ displayName: 'An', photoURL: null }), 'u1', undefined, {}, identityOf)).resolves.toBe('updated');
+  });
   it('does not call Auth for ordinary profile writes', async () => {
     await expect(handleUserWritten(dbWith({ ...REAL }), 'u1', REAL, { ...REAL, bio: 'x' }, identityOf)).resolves.toBe('skipped');
     expect(identityOf).not.toHaveBeenCalled();

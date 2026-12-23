@@ -36,13 +36,13 @@ function hcmutGoogle(user: AuthRecord) {
  * Used, in order, only for a verified @hcmut.edu.vn account:
  * 1. the Google provider's displayName, when that provider entry carries the same HCMUT email
  *    (the name comes from the university's Google Workspace directory);
- * 2. the local part of the verified HCMUT email;
+ * 2. the local part of the verified HCMUT email, without a "+tag" (its owner chooses that text);
  * else '' (the caller uses its fallback label).
  */
 export function nameFromUserRecord(user: AuthRecord): string {
   if (user.emailVerified !== true || !isHcmut(user.email)) return '';
   const name: unknown = hcmutGoogle(user)?.displayName;
-  return (typeof name === 'string' && name.trim()) || (HCMUT_EMAIL.exec(user.email)?.[1] ?? '');
+  return (typeof name === 'string' && name.trim()) || (HCMUT_EMAIL.exec(user.email)?.[1].split('+')[0] ?? '');
 }
 
 /** Name and photo for users/{uid}, or null when the account is not a verified HCMUT one. */

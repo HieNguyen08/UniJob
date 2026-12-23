@@ -104,7 +104,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const { firebaseUser } = get();
     if (firebaseUser) {
       const profile = await getCurrentUserProfile(firebaseUser.uid);
-      set({ userProfile: profile });
+      // the user may have logged out, or another one logged in, while this was loading
+      if (get().firebaseUser?.uid === firebaseUser.uid) set({ userProfile: profile });
     }
   },
 }));

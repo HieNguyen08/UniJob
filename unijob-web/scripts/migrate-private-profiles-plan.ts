@@ -57,6 +57,7 @@ export function planPrivateProfile({ uid, user, privateDoc, account }: ProfileIn
     return plan;
   }
   if (user.displayName !== identity.displayName) plan.setPublic.displayName = identity.displayName;
-  if ((user.photoURL ?? '') !== identity.photoURL) plan.setPublic.photoURL = identity.photoURL;
+  // a missing photo counts as '' in the rules, a stored null does not
+  if ((user.photoURL === undefined ? '' : user.photoURL) !== identity.photoURL) plan.setPublic.photoURL = identity.photoURL;
   return plan;
 }

@@ -15,6 +15,10 @@ describe('identityFromUserRecord', () => {
     expect(identityFromUserRecord(record(null))).toEqual({ displayName: 'an.nguyen', photoURL: '' });
     expect(identityFromUserRecord(record(google({ email: 'pdt@gmail.com' })))).toEqual({ displayName: 'an.nguyen', photoURL: '' });
   });
+  it('drops a +tag from the email fallback: its owner chooses that text', () => {
+    expect(identityFromUserRecord(record(null, { email: 'an.nguyen+Phong.Dao.Tao@hcmut.edu.vn' }))?.displayName).toBe('an.nguyen');
+    expect(identityFromUserRecord(record(null, { email: '+tag@hcmut.edu.vn' }))).toBeNull();
+  });
   it.each([['http', 'http://x.co/a.png'], ['too long', `https://x.co/${'a'.repeat(2048)}`], ['missing', undefined], ['non-string', 5]])(
     'drops a photo the applications rule would refuse: %s', (_label, photoURL) => {
       expect(identityFromUserRecord(record(google({ photoURL })))).toEqual({ displayName: 'Nguyễn Văn An', photoURL: '' });

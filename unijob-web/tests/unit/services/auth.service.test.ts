@@ -96,6 +96,19 @@ describe('getCurrentUserProfile', () => {
     stored({});
     await expect(getCurrentUserProfile('u1')).resolves.toBeNull();
   });
+  it('reads users before userPrivate, so a migration in between cannot hide the values of both', async () => {
+    let docs: Record<string, Record<string, unknown>> = { 'users/u1': { displayName: 'A', phone: '0901' } };
+    vi.mocked(getDoc).mockImplementation((async (ref: { _path: string; id: string }) => {
+      if (ref._path === 'users/u1') {
+        // a slow read: the migration commits before the server answers it
+        await Promise.resolve();
+        docs = { 'users/u1': { displayName: 'A' }, 'userPrivate/u1': { phone: '0901' } };
+      }
+      const data = docs[ref._path];
+      return { id: ref.id, exists: () => data !== undefined, data: () => data };
+    }) as never);
+    await expect(getCurrentUserProfile('u1')).resolves.toMatchObject({ phone: '0901' });
+  });
   it('fails instead of showing empty private fields when the private doc cannot be read', async () => {
     vi.mocked(getDoc).mockImplementation((async (ref: { _path: string; id: string }) => {
       if (ref._path.startsWith('userPrivate/')) throw new Error('denied');

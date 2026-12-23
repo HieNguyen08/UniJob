@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Search, SlidersHorizontal, Clock, Star } from 'lucide-react';
+import { Search, SlidersHorizontal, Clock } from 'lucide-react';
+import toast from 'react-hot-toast';
 
 import { getJobs } from '@/services/job.service';
 import { useJobStore } from '@/store/jobStore';
 import { JOB_CATEGORIES } from '@/lib/constants';
 import { formatCurrency } from '@/lib/utils';
+import { matchesMode, type JobMode } from '@/lib/jobFilter';
 import type { Job } from '@/types';
 
 function getInitials(name: string): string {
@@ -23,7 +25,7 @@ export default function JobSearch() {
   const setFilters = useJobStore((s) => s.setFilters);
 
   const [search, setSearch] = useState(searchParams.get('q') ?? '');
-  const [mode, setMode] = useState<'online' | 'offline' | ''>('');
+  const [mode, setMode] = useState<JobMode>('');
   const [category, setCategory] = useState('');
   const [showCategoryMenu, setShowCategoryMenu] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -34,6 +36,10 @@ export default function JobSearch() {
     setLoading(true);
     getJobs({ status: 'open', sortBy: 'newest' }, 100)
       .then(setJobs)
+      .catch((error) => {
+        console.error('Error fetching jobs:', error);
+        toast.error('Không tải được danh sách công việc, vui lòng thử lại');
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -55,9 +61,7 @@ export default function JobSearch() {
     }
 
     if (mode) {
-      list = list.filter((j) =>
-        (j.tags ?? []).map((t) => t.toLowerCase()).includes(mode)
-      );
+      list = list.filter((j) => matchesMode(j, mode));
     }
 
     return list;
@@ -270,10 +274,6 @@ function JobSearchCard({ job }: { job: Job }) {
 
         <div className="mt-2 flex items-center justify-between">
           <span className="text-xs text-[var(--color-muted-foreground)]">{displayName}</span>
-          <div className="flex items-center gap-1 text-xs">
-            <Star className="h-3.5 w-3.5 fill-[var(--color-warning)] text-[var(--color-warning)]" />
-            <span className="font-medium text-[var(--color-foreground)]">4.8</span>
-          </div>
         </div>
       </div>
     </Link>

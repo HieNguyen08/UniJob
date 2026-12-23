@@ -40,6 +40,7 @@ export default function JobDetail() {
   const [job, setJob] = useState<Job | null>(null);
   const [poster, setPoster] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [applyMessage, setApplyMessage] = useState('');
   const [showApplyForm, setShowApplyForm] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -49,16 +50,32 @@ export default function JobDetail() {
   const [payment, setPayment] = useState<Payment | null>(null);
 
   useEffect(() => {
-    if (id) {
-      getJobById(id).then((data) => {
+    if (!id) return;
+    let cancelled = false;
+    getJobById(id)
+      .then((data) => {
+        if (cancelled) return;
         setJob(data);
-        setLoading(false);
-        if (data?.postedBy) {
-          getUserById(data.postedBy).then(setPoster);
-          getJobsByUser(data.postedBy).then((jobs) => setPosterJobCount(jobs.length));
-        }
+        setLoadError(false);
+        if (!data?.postedBy) return;
+        // thông tin người đăng chỉ là phần phụ: lỗi thì vẫn hiện công việc
+        getUserById(data.postedBy)
+          .then((u) => { if (!cancelled) setPoster(u); })
+          .catch((err) => console.warn('[job] Không tải được người đăng:', err));
+        getJobsByUser(data.postedBy)
+          .then((jobs) => { if (!cancelled) setPosterJobCount(jobs.length); })
+          .catch((err) => console.warn('[job] Không đếm được công việc của người đăng:', err));
+      })
+      .catch((err) => {
+        console.error('Error loading job:', err);
+        if (!cancelled) setLoadError(true);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
-    }
+    return () => {
+      cancelled = true;
+    };
   }, [id]);
 
   const paymentJobId = job?.id;
@@ -74,9 +91,9 @@ export default function JobDetail() {
 
   useEffect(() => {
     if (!userProfile?.uid || !id) return;
-    getBookmarkedJobIds(userProfile.uid).then((ids) => {
-      setIsBookmarked(ids.includes(id));
-    });
+    getBookmarkedJobIds(userProfile.uid)
+      .then((ids) => setIsBookmarked(ids.includes(id)))
+      .catch((err) => console.warn('[bookmark] Không đọc được danh sách đã lưu:', err));
   }, [userProfile?.uid, id]);
 
   const handleBookmark = async () => {
@@ -149,6 +166,22 @@ export default function JobDetail() {
           <div className="h-4 w-2/3 rounded bg-gray-100" />
           <div className="h-64 rounded-xl bg-gray-100" />
         </div>
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="py-20 text-center">
+        <h2 className="text-xl font-bold">Không tải được công việc</h2>
+        <p className="mt-2 text-sm text-[var(--color-muted-foreground)]">Kiểm tra kết nối mạng rồi thử lại.</p>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="mt-4 text-[var(--color-primary)] hover:underline"
+        >
+          Thử lại
+        </button>
       </div>
     );
   }

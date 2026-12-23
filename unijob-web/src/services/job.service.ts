@@ -10,11 +10,9 @@ import {
   where,
   orderBy,
   limit,
-  startAfter,
   serverTimestamp,
   arrayUnion,
   writeBatch,
-  type DocumentData,
   type QueryConstraint,
   onSnapshot,
 } from 'firebase/firestore';
@@ -52,12 +50,11 @@ export async function getJobById(jobId: string): Promise<Job | null> {
 }
 
 /**
- * Get jobs with filters and pagination
+ * Get jobs with filters (first `pageSize` matches)
  */
 export async function getJobs(
   filters: JobFilter = {},
-  pageSize: number = ITEMS_PER_PAGE,
-  lastDoc?: DocumentData
+  pageSize: number = ITEMS_PER_PAGE
 ): Promise<Job[]> {
   const constraints: QueryConstraint[] = [];
 
@@ -93,10 +90,6 @@ export async function getJobs(
       constraints.push(orderBy('createdAt', 'desc'));
   }
 
-  // Pagination
-  if (lastDoc) {
-    constraints.push(startAfter(lastDoc));
-  }
   constraints.push(limit(pageSize));
 
   const q = query(jobsCollection, ...constraints);

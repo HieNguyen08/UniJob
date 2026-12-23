@@ -50,6 +50,9 @@ export const useJobStore = create<JobState>((set, get) => ({
         );
       }
 
+      // Firestore returns newest first; sort is stable, so each group keeps that order
+      if (filters.sortBy === 'urgent') jobs = [...jobs].sort((a, b) => Number(b.isUrgent) - Number(a.isUrgent));
+
       set({ jobs, isLoading: false });
     } catch (error) {
       if (request !== latestRequest) return;

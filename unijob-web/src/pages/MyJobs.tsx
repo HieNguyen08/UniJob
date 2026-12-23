@@ -24,6 +24,7 @@ import {
   type CancelReason,
 } from '@/services/cancel.service';
 import { formatDeadline } from '@/lib/deadline';
+import { postedSubtitle, workStatus, type WorkStatus } from '@/lib/workStatus';
 
 import toast from 'react-hot-toast';
 import {
@@ -33,13 +34,11 @@ import {
   Clock3,
   Loader,
   Plus,
-  Upload,
   X,
 } from 'lucide-react';
 import './my-jobs.css';
 
 type WorkTab = 'received' | 'posted';
-type WorkStatus = 'in-progress' | 'pending' | 'completed' | 'finding' | 'cancelled';
 
 type ReceivedJob = {
   id: string;
@@ -58,7 +57,7 @@ type PostedJob = {
   subtitle: string;
   paymentLabel: string;
   status: WorkStatus;
-  primaryActionLabel: string;
+  primaryActionLabel?: string;
   secondaryActionLabel?: string;
   notificationCount?: number;
 };
@@ -105,7 +104,6 @@ function ReportModal({ job, onClose, onSubmitted }: {
   onClose: () => void;
   onSubmitted: () => void;
 }) {
-  const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async () => {
@@ -145,27 +143,10 @@ function ReportModal({ job, onClose, onSubmitted }: {
             <p className="myjobs-muted">{job.deadlineLabel}</p>
           </section>
 
-          <section>
-            <label className="myjobs-label">Lời nhắn / Mô tả kết quả</label>
-            <textarea
-              rows={4}
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              placeholder="VD: Em đã hoàn thành slide, link file gốc ở bên dưới..."
-              className="myjobs-textarea"
-            />
-          </section>
-
-          <section>
-            <p className="myjobs-label">Minh chứng kết quả</p>
-            <div className="myjobs-upload-zone">
-              <div className="myjobs-upload-icon-wrap">
-                <Upload className="h-6 w-6" />
-              </div>
-              <p className="myjobs-upload-title">Kéo thả file hoặc nhấn để tải lên</p>
-              <p className="myjobs-upload-subtitle">(Ảnh, PDF, Zip)</p>
-            </div>
-          </section>
+          <p className="myjobs-muted">
+            Người đăng sẽ nhận được thông báo và cần xác nhận để hoàn tất công việc. Báo cáo chưa hỗ trợ kèm lời nhắn
+            hoặc tệp, hãy gửi kết quả trực tiếp cho người đăng.
+          </p>
         </div>
 
         <div className="myjobs-modal-footer">
@@ -208,7 +189,7 @@ function CancelModal({
           'Không thể hủy sau khi bạn đã báo hoàn thành.',
         ]
       : [
-          'Hủy khi đã có người nhận việc: -5 điểm uy tín và hoàn lại tiền ký quỹ.',
+          'Hủy khi đã có người nhận việc: -5 điểm uy tín; khoản ký quỹ được ghi nhận là hoàn lại.',
           'Không thể hủy sau khi người làm đã báo hoàn thành; hãy xác nhận hoặc báo tranh chấp.',
         ];
 
@@ -288,6 +269,72 @@ function CancelModal({
   );
 }
 
+async function fetchMyJobs(uid: string): Promise<{ received: ReceivedJob[]; posted: PostedJob[] }> {
+  // --- Việc tôi nhận (applications) ---
+  const applications = await getApplicationsByUser(uid);
+  const receivedList = await Promise.all(
+    applications
+      .filter((app) => app.status === 'accepted')
+      .map(async (app) => {
+        const job = await getJobById(app.jobId);
+        if (!job) return null;
+
+        const status = workStatus(job.status, await getJobCompletion(job.id));
+
+        const deadline = formatDeadline(job.deadline);
+
+        return {
+          id: job.id,
+          title: job.title,
+          postedBy: job.isAnonymous ? 'Ẩn danh' : job.postedByName,
+          deadlineLabel: `Hạn chót: ${deadline}`,
+          paymentLabel: job.payment > 0
+            ? new Intl.NumberFormat('vi-VN').format(job.payment) + 'đ'
+            : 'Tình nguyện',
+          status,
+          actionLabel: status === 'in-progress' ? 'Báo cáo hoàn thành' : undefined,
+          dangerActionLabel: status === 'in-progress' ? 'Hủy việc' : undefined,
+        } as ReceivedJob;
+      })
+  );
+
+  // --- Việc tôi đăng ---
+  const myPostedJobs = await getJobsByUser(uid);
+  const postedList: PostedJob[] = await Promise.all(
+    myPostedJobs.map(async (job) => {
+      // Đếm ứng viên chờ duyệt
+      const apps = await getApplicationsByJob(job.id);
+      const pendingApps = apps.filter((a) => a.status === 'pending');
+
+      const status = workStatus(
+        job.status,
+        job.status === 'in-progress' ? await getJobCompletion(job.id) : null
+      );
+
+      const assignedName = job.assignedTo?.[0]
+        ? apps.find((a) => a.applicantId === job.assignedTo[0])?.applicantName || 'Sinh viên'
+        : null;
+
+      return {
+        id: job.id,
+        title: job.title,
+        subtitle: postedSubtitle(assignedName, job.createdAt),
+        paymentLabel: job.payment > 0
+          ? new Intl.NumberFormat('vi-VN').format(job.payment) + 'đ'
+          : 'Tình nguyện',
+        status,
+        primaryActionLabel: status === 'finding'
+          ? `Xem ${pendingApps.length} ứng viên`
+          : status === 'pending' ? 'Kiểm tra & Xác nhận' : undefined,
+        // the server refuses a cancel once the worker has reported completion
+        secondaryActionLabel: status === 'finding' || status === 'in-progress' ? 'Hủy công việc' : undefined,
+        notificationCount: pendingApps.length > 0 ? pendingApps.length : undefined,
+      } as PostedJob;
+    })
+  );
+  return { received: receivedList.filter(Boolean) as ReceivedJob[], posted: postedList };
+}
+
 export default function MyJobs() {
   const navigate = useNavigate();
   const { userProfile } = useAuthStore();
@@ -298,97 +345,36 @@ export default function MyJobs() {
   const [reportJobTarget, setReportJobTarget] = useState<ReceivedJob | null>(null);
   const [cancelJobTarget, setCancelJobTarget] = useState<{ type: 'worker' | 'poster', job: ReceivedJob | PostedJob } | null>(null);
 
-  const loadJobs = async () => {
-    if (!userProfile) return;
-    setLoading(true);
-    try {
-      // --- Việc tôi nhận (applications) ---
-      const applications = await getApplicationsByUser(userProfile!.uid);
-      const receivedList = await Promise.all(
-        applications
-          .filter((app) => app.status === 'accepted')
-          .map(async (app) => {
-            const job = await getJobById(app.jobId);
-            if (!job) return null;
+  const [loadError, setLoadError] = useState(false);
 
-            const completion = await getJobCompletion(job.id);
-            let status: WorkStatus = 'in-progress';
-            if (job.status === 'cancelled') status = 'cancelled';
-            else if (job.status === 'completed') status = 'completed';
-            else if (completion && completion.workerConfirmed && !completion.posterConfirmed)
-              status = 'pending';
-
-            const deadline = formatDeadline(job.deadline);
-
-            return {
-              id: job.id,
-              title: job.title,
-              postedBy: job.isAnonymous ? 'Ẩn danh' : job.postedByName,
-              deadlineLabel: `Hạn chót: ${deadline}`,
-              paymentLabel: job.payment > 0
-                ? new Intl.NumberFormat('vi-VN').format(job.payment) + 'đ'
-                : 'Tình nguyện',
-              status,
-              actionLabel: status === 'in-progress' ? 'Báo cáo hoàn thành'
-                : status === 'pending' ? 'Xem lại minh chứng'
-                : status === 'completed' ? 'Đánh giá người đăng'
-                : undefined,
-              dangerActionLabel: status === 'in-progress' ? 'Hủy việc' : undefined,
-            } as ReceivedJob;
-          })
-      );
-      setReceivedJobs(receivedList.filter(Boolean) as ReceivedJob[]);
-
-      // --- Việc tôi đăng ---
-      const myPostedJobs = await getJobsByUser(userProfile!.uid);
-      const postedList: PostedJob[] = await Promise.all(
-        myPostedJobs.map(async (job) => {
-          // Đếm ứng viên chờ duyệt
-          const apps = await getApplicationsByJob(job.id);
-          const pendingApps = apps.filter((a) => a.status === 'pending');
-
-          let status: WorkStatus = 'finding';
-          if (job.status === 'cancelled') status = 'cancelled';
-          else if (job.status === 'in-progress') status = 'in-progress';
-          else if (job.status === 'completed') status = 'completed';
-          else if (job.assignedTo?.length > 0) status = 'pending';
-
-          const assignedName = job.assignedTo?.[0]
-            ? apps.find((a) => a.applicantId === job.assignedTo[0])?.applicantName || 'Sinh viên'
-            : null;
-
-          return {
-            id: job.id,
-            title: job.title,
-            subtitle: assignedName
-              ? `Người làm: ${assignedName}`
-              : `Đăng cách đây vài ngày`,
-            paymentLabel: job.payment > 0
-              ? new Intl.NumberFormat('vi-VN').format(job.payment) + 'đ'
-              : 'Tình nguyện',
-            status,
-            primaryActionLabel: status === 'cancelled' ? ''
-              : status === 'finding'
-              ? `Xem ${pendingApps.length} ứng viên`
-              : status === 'pending' ? 'Kiểm tra & Thanh toán'
-              : 'Nhắn tin',
-            secondaryActionLabel: status !== 'completed' && status !== 'cancelled' ? 'Hủy công việc' : undefined,
-            notificationCount: pendingApps.length > 0 ? pendingApps.length : undefined,
-          } as PostedJob;
-        })
-      );
-      setPostedJobs(postedList);
-    } catch (err) {
-      console.error(err);
-      toast.error('Không tải được danh sách công việc');
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  const uid = userProfile?.uid;
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    loadJobs();
-  }, [userProfile]);
+    if (!uid) return;
+    let cancelled = false;
+    fetchMyJobs(uid)
+      .then(({ received, posted }) => {
+        if (cancelled) return;
+        setReceivedJobs(received);
+        setPostedJobs(posted);
+        setLoadError(false);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.error(err);
+        setLoadError(true);
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [uid, attempt]);
+
+  const reload = () => {
+    setLoading(true);
+    setAttempt((n) => n + 1);
+  };
 
   const stats = useMemo(() => {
     const inProgress = receivedJobs.filter((j) => j.status === 'in-progress').length;
@@ -400,6 +386,26 @@ export default function MyJobs() {
       { value: String(completed), label: 'Đã hoàn thành', icon: <CheckCircle2 className="h-6 w-6 text-green-500" />, accent: 'myjobs-accent-green' },
     ];
   }, [receivedJobs]);
+
+  if (!uid || (loadError && !loading)) {
+    return (
+      <div className="myjobs-page">
+        <div className="myjobs-container py-20 text-center">
+          <p className="mb-4 text-sm text-gray-500">
+            {uid ? 'Không tải được danh sách công việc.' : 'Không tải được hồ sơ của bạn. Vui lòng đăng nhập lại.'}
+          </p>
+          {uid && (
+            <button onClick={reload} type="button" className="myjobs-btn myjobs-btn-primary">
+              Thử lại
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // counted from the jobs just loaded: the counter in the stored profile is only read at sign-in
+  const activeCount = receivedJobs.filter((j) => j.status === 'in-progress' || j.status === 'pending').length;
 
   if (loading) {
     return (
@@ -459,12 +465,12 @@ export default function MyJobs() {
           {activeTab === 'received' ? (
             <div className="myjobs-limit-wrap">
               <span>
-                Giới hạn nhận việc: {userProfile?.activeJobCount ?? 0}/{userProfile?.maxJobLimit ?? 2} job đang chạy
+                Giới hạn nhận việc: {activeCount}/{userProfile?.maxJobLimit ?? 2} job đang chạy
               </span>
               <div className="myjobs-progress-track">
                 <div
                   className="myjobs-progress-bar"
-                  style={{ width: `${Math.min(100, ((userProfile?.activeJobCount ?? 0) / (userProfile?.maxJobLimit ?? 2)) * 100)}%` }}
+                  style={{ width: `${Math.min(100, (activeCount / (userProfile?.maxJobLimit ?? 2)) * 100)}%` }}
                 />
               </div>
             </div>
@@ -548,7 +554,7 @@ export default function MyJobs() {
                       <span className={`myjobs-badge ${statusConfig[job.status].className}`}>
                         {statusConfig[job.status].label}
                       </span>
-                      {job.status !== 'cancelled' && (
+                      {job.primaryActionLabel && (
                       <button
                         onClick={() => {
                           if (job.status === 'finding') {
@@ -603,7 +609,7 @@ export default function MyJobs() {
         <ReportModal
           job={reportJobTarget}
           onClose={() => setReportJobTarget(null)}
-          onSubmitted={loadJobs}
+          onSubmitted={reload}
         />
       )}
       
@@ -620,13 +626,13 @@ export default function MyJobs() {
               const result = await cancelJob(targetId, reason);
               toast.success(cancelSuccessMessage(result));
               close();
-              loadJobs();
+              reload();
             } catch (err) {
               console.error(err);
               toast.error(cancelErrorMessage(err));
               if (isCancelPreconditionFailed(err)) {
                 close();
-                loadJobs();
+                reload();
               }
             }
           }}

@@ -1,37 +1,13 @@
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/store/authStore';
-import { Briefcase, ChevronLeft, LogIn, Mail, UserCircle2 } from 'lucide-react';
+import { loginErrorMessage } from '@/lib/loginError';
+import { Briefcase, LogIn } from 'lucide-react';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
-import { useMemo, useState } from 'react';
-
-type LoginStep = 'welcome' | 'choose-account' | 'email';
-
-const MOCK_ACCOUNTS = [
-  {
-    id: 'acc-1',
-    name: 'Account Name 01',
-    email: 'nguyenvana01@hcmut.edu.vn',
-  },
-  {
-    id: 'acc-2',
-    name: 'Account Name 02',
-    email: 'nguyenvana02@hcmut.edu.vn',
-  },
-];
 
 export default function Login() {
   const { login, isLoading } = useAuthStore();
   const navigate = useNavigate();
-  const [step, setStep] = useState<LoginStep>('welcome');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-
-  const hintText = useMemo(() => {
-    if (step === 'choose-account') return 'Vui lòng chọn một tài khoản để tiếp tục.';
-    if (step === 'email') return 'Vui lòng đăng nhập để tiếp tục.';
-    return 'Vui lòng đăng nhập để tiếp tục.';
-  }, [step]);
 
   const handleLogin = async () => {
     try {
@@ -39,29 +15,10 @@ export default function Login() {
       toast.success('Đăng nhập thành công!');
       navigate('/dashboard');
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Đăng nhập thất bại';
-      toast.error(message);
+      console.error('Login failed:', error);
+      const message = loginErrorMessage(error);
+      if (message) toast.error(message);
     }
-  };
-
-  const handleContinueWithGoogle = () => {
-    setStep('choose-account');
-  };
-
-  const handleEmailSubmit = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!email || !password) {
-      toast.error('Vui lòng nhập email và mật khẩu');
-      return;
-    }
-
-    if (!email.endsWith('@hcmut.edu.vn')) {
-      toast.error('Chỉ hỗ trợ email @hcmut.edu.vn');
-      return;
-    }
-
-    // App currently authenticates with Google popup.
-    handleLogin();
   };
 
   return (
@@ -99,109 +56,22 @@ export default function Login() {
                 
               </div>
               <h1 className="text-xl font-semibold text-slate-900">Chào mừng trở lại!</h1>
-              <p className="mt-1 text-xs text-slate-500">{hintText}</p>
+              <p className="mt-1 text-xs text-slate-500">Vui lòng đăng nhập để tiếp tục.</p>
             </div>
 
-            {step === 'welcome' && (
-              <div>
-                <button
-                  onClick={handleContinueWithGoogle}
-                  disabled={isLoading}
-                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 px-4 py-5 text-sm font-semibold text-white transition-colors hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <LogIn className="h-4 w-4" />
-                  {isLoading ? 'Đang đăng nhập...' : 'Đăng nhập bằng email trường'}
-                </button>
+            <button
+              type="button"
+              onClick={handleLogin}
+              disabled={isLoading}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 px-4 py-5 text-sm font-semibold text-white transition-colors hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <LogIn className="h-4 w-4" />
+              {isLoading ? 'Đang đăng nhập...' : 'Đăng nhập bằng Google'}
+            </button>
 
-                <button
-                  onClick={() => setStep('email')}
-                  className="mt-6 w-full rounded-lg border border-[#d7ddea] bg-white px-4 py-5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
-                >
-                  Dùng email và mật khẩu
-                </button>
-
-                <p className="mt-6 text-center text-[11px] text-slate-400">
-                  Chỉ hỗ trợ email @hcmut.edu.vn
-                </p>
-              </div>
-            )}
-
-            {step === 'choose-account' && (
-              <div>
-                <div className="space-y-2">
-                  {MOCK_ACCOUNTS.map((account) => (
-                    <button
-                      key={account.id}
-                      onClick={handleLogin}
-                      disabled={isLoading}
-                      className="flex w-full items-center gap-3 rounded-lg border border-[#e5e9f2] px-3 py-2.5 text-left transition-colors hover:bg-slate-50 disabled:opacity-50"
-                    >
-                      <UserCircle2 className="h-5 w-5 text-violet-500" />
-                      <div>
-                        <p className="text-sm font-medium text-slate-800">{account.name}</p>
-                        <p className="text-xs text-slate-500">{account.email}</p>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-
-                <button
-                  onClick={() => setStep('email')}
-                  className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-[#d7ddea] bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
-                >
-                  <Mail className="h-4 w-4" />
-                  Use another account
-                </button>
-
-                <button
-                  onClick={() => setStep('welcome')}
-                  className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-medium text-slate-500 hover:bg-slate-100"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                  Quay lại
-                </button>
-              </div>
-            )}
-
-            {step === 'email' && (
-              <form onSubmit={handleEmailSubmit} className="space-y-3">
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  placeholder="Email"
-                  className="w-full rounded-md border border-[#cfd6e4] px-3 py-2.5 text-sm outline-none transition-colors focus:border-blue-500"
-                />
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  placeholder="Password"
-                  className="w-full rounded-md border border-[#cfd6e4] px-3 py-2.5 text-sm outline-none transition-colors focus:border-blue-500"
-                />
-
-                <button
-                  type="submit"
-                  disabled={isLoading}
-                  className="mt-1 w-full rounded-full bg-black px-4 py-2 text-xs font-semibold tracking-wide text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {isLoading ? 'SIGN IN...' : 'SIGN IN'}
-                </button>
-
-                <p className="text-center text-[11px] text-slate-400">
-                  Bấm SIGN IN sẽ mở đăng nhập Google của Firebase
-                </p>
-
-                <button
-                  type="button"
-                  onClick={() => setStep('welcome')}
-                  className="mx-auto flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-700"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                  Back
-                </button>
-              </form>
-            )}
+            <p className="mt-6 text-center text-[11px] text-slate-400">
+              Dùng tài khoản Google của trường (@hcmut.edu.vn)
+            </p>
           </div>
         </div>
       </motion.div>

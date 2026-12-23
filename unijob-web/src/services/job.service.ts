@@ -3,7 +3,6 @@ import {
   doc,
   addDoc,
   updateDoc,
-  deleteDoc,
   getDoc,
   getDocs,
   query,
@@ -19,15 +18,32 @@ import {
 import { db } from '@/lib/firebase';
 import type { Job, JobCreateInput, JobFilter, Application } from '@/types';
 import { ITEMS_PER_PAGE } from '@/lib/constants';
+import { PROFILE_NAME_ERROR } from '@/lib/deadline';
+import { getUserById } from '@/services/user.service';
 const jobsCollection = collection(db, 'jobs');
 const applicationsCollection = collection(db, 'applications');
+
+/**
+ * Poster name and photo as the rules require them: the anonymous label, or the values currently stored in the
+ * poster's profile (the caller's cached profile may be stale after an edit on another device).
+ */
+async function posterIdentity(
+  jobData: JobCreateInput
+): Promise<Pick<JobCreateInput, 'postedByName' | 'postedByPhoto'>> {
+  if (jobData.isAnonymous) return { postedByName: 'Ẩn danh', postedByPhoto: '' };
+  const profile = await getUserById(jobData.postedBy);
+  if (!profile?.displayName) throw new Error(PROFILE_NAME_ERROR);
+  return { postedByName: profile.displayName, postedByPhoto: profile.photoURL ?? '' };
+}
 
 /**
  * Create a new job
  */
 export async function createJob(jobData: JobCreateInput): Promise<string> {
+  const identity = await posterIdentity(jobData);
   const docRef = await addDoc(jobsCollection, {
     ...jobData,
+    ...identity,
     status: 'open',
     applicants: [],
     assignedTo: [],
@@ -119,14 +135,6 @@ export async function updateJob(jobId: string, data: Partial<Job>): Promise<void
     ...data,
     updatedAt: serverTimestamp(),
   });
-}
-
-/**
- * Delete a job
- */
-export async function deleteJob(jobId: string): Promise<void> {
-  const jobRef = doc(db, 'jobs', jobId);
-  await deleteDoc(jobRef);
 }
 
 export const ALREADY_APPLIED_MESSAGE = 'Bạn đã ứng tuyển công việc này rồi';
@@ -245,21 +253,6 @@ export async function acceptApplication(
     });
   }
   await batch.commit();
-}
-
-/**
- * Subscribe to real-time updates for jobs the user posted
- * Returns an unsubscribe function — call it in useEffect cleanup
- */
-export function subscribeToMyPostedJobs(
-  userId: string,
-  onUpdate: (jobs: Job[]) => void
-): () => void {
-  const q = query(jobsCollection, where('postedBy', '==', userId), orderBy('createdAt', 'desc'));
-  return onSnapshot(q, (snapshot) => {
-    const jobs = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })) as Job[];
-    onUpdate(jobs);
-  });
 }
 
 /**

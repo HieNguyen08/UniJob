@@ -5,9 +5,12 @@ import { updateUserProfile, getUserById } from '@/services/user.service';
 import Avatar from '@/components/Avatar';
 import { getJobsByUser } from '@/services/job.service';
 import { getRatingsByUser } from '@/services/rating.service';
+import { getCompletedWork } from '@/services/workHistory.service';
 import { computeGamification } from '@/services/gamification.service';
 import { FACULTIES, LEVELS } from '@/lib/constants';
+import { averageRating, displayNameError, isVerifiedStudent, jobStatusLabel, profileJobs } from '@/lib/profile';
 import type { Job, Rating } from '@/types';
+import type { User } from '@/types/user';
 import {
   Star,
   Mail,
@@ -29,6 +32,18 @@ import toast from 'react-hot-toast';
 
 type ActivityTab = 'all' | 'completed' | 'reviews';
 
+function profileForm(user: User | null) {
+  return {
+    displayName: user?.displayName || '',
+    faculty: user?.faculty || '',
+    department: user?.department || '',
+    studentId: user?.studentId || '',
+    phone: user?.phone || '',
+    bio: user?.bio || '',
+    skills: user?.skills?.join(', ') || '',
+  };
+}
+
 function formatDate(timestamp: unknown): string {
   if (!timestamp || typeof timestamp !== 'object') return 'N/A';
 
@@ -38,12 +53,18 @@ function formatDate(timestamp: unknown): string {
   return maybeTimestamp.toDate().toLocaleDateString('vi-VN');
 }
 
+// Remount per user so one person's profile, jobs or a late response never show under another person's URL
 export default function Profile() {
+  const { userId } = useParams<{ userId?: string }>();
+  return <ProfileInner key={userId ?? ''} />;
+}
+
+function ProfileInner() {
   const navigate = useNavigate();
   const { userId } = useParams<{ userId?: string }>();
   const { userProfile, refreshProfile } = useAuthStore();
-  const [externalProfile, setExternalProfile] = useState<import('@/types/user').User | null>(null);
-  const [loadingExternal, setLoadingExternal] = useState(false);
+  const [externalProfile, setExternalProfile] = useState<User | null>(null);
+  const [loadingExternal, setLoadingExternal] = useState(true);
 
   // Determine if we're viewing someone else's profile
   const isViewingOther = !!userId && userId !== userProfile?.uid;
@@ -54,21 +75,12 @@ export default function Profile() {
   const [myJobs, setMyJobs] = useState<Job[]>([]);
   const [myRatings, setMyRatings] = useState<Rating[]>([]);
   const [loadingActivity, setLoadingActivity] = useState(true);
-  const [form, setForm] = useState({
-    displayName: userProfile?.displayName || '',
-    faculty: userProfile?.faculty || '',
-    department: userProfile?.department || '',
-    studentId: userProfile?.studentId || '',
-    phone: userProfile?.phone || '',
-    bio: userProfile?.bio || '',
-    skills: userProfile?.skills?.join(', ') || '',
-  });
+  const [activityError, setActivityError] = useState(false);
+  const [form, setForm] = useState(() => profileForm(userProfile));
 
   // Fetch external user profile when viewing another user
   useEffect(() => {
     if (!isViewingOther || !userId) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- legacy fetch-in-effect; replace with TanStack Query in UI rebuild (sub-project B)
-    setLoadingExternal(true);
     getUserById(userId)
       .then((profile) => {
         setExternalProfile(profile);
@@ -86,15 +98,7 @@ export default function Profile() {
     if (!userProfile || isViewingOther) return;
 
     // eslint-disable-next-line react-hooks/set-state-in-effect -- legacy fetch-in-effect; replace with TanStack Query in UI rebuild (sub-project B)
-    setForm({
-      displayName: userProfile.displayName || '',
-      faculty: userProfile.faculty || '',
-      department: userProfile.department || '',
-      studentId: userProfile.studentId || '',
-      phone: userProfile.phone || '',
-      bio: userProfile.bio || '',
-      skills: userProfile.skills?.join(', ') || '',
-    });
+    setForm(profileForm(userProfile));
   }, [userProfile, isViewingOther]);
 
   useEffect(() => {
@@ -105,14 +109,17 @@ export default function Profile() {
     setLoadingActivity(true);
     Promise.all([
       getJobsByUser(targetUid),
+      getCompletedWork(targetUid),
       getRatingsByUser(targetUid),
     ])
-      .then(([jobs, ratings]) => {
-        setMyJobs(jobs);
+      .then(([posted, worked, ratings]) => {
+        setMyJobs(profileJobs(posted, worked, !isViewingOther));
+        setActivityError(false);
         setMyRatings(ratings);
       })
       .catch((error) => {
         console.error(error);
+        setActivityError(true);
         toast.error('Không tải được lịch sử hoạt động');
       })
       .finally(() => {
@@ -124,6 +131,10 @@ export default function Profile() {
     () => myJobs.filter((job) => job.status === 'completed'),
     [myJobs]
   );
+
+  // the stat counts work this person did; jobs they posted only show in the activity list
+  const profileUid = displayProfile?.uid ?? '';
+  const workedCount = completedJobs.filter((job) => job.assignedTo?.includes(profileUid)).length;
 
   // eslint-disable-next-line react-hooks/preserve-manual-memoization -- legacy optional-chain deps; fix in UI rebuild (sub-project B)
   const trustScore = useMemo(() => {
@@ -144,7 +155,7 @@ export default function Profile() {
     );
   }
 
-  if (loadingExternal) {
+  if (isViewingOther && loadingExternal) {
     return (
       <div className="flex min-h-[calc(100vh-8rem)] items-center justify-center">
         <div className="h-8 w-8 animate-spin rounded-full border-4 border-emerald-200 border-t-emerald-500" />
@@ -166,10 +177,17 @@ export default function Profile() {
     );
   }
 
+  const rating = averageRating(displayProfile!);
+
   const handleSave = async () => {
+    const nameError = displayNameError(form.displayName);
+    if (nameError) {
+      toast.error(nameError);
+      return;
+    }
     try {
       await updateUserProfile(userProfile.uid, {
-        displayName: form.displayName,
+        displayName: form.displayName.trim(),
         faculty: form.faculty,
         department: form.department,
         studentId: form.studentId,
@@ -217,14 +235,18 @@ export default function Profile() {
                   size="xl"
                   className="h-full w-full border-4 border-emerald-100 shadow-lg text-6xl"
                 />
-                <div className="absolute right-0 bottom-2 rounded-full bg-emerald-500 p-2 text-white shadow-lg">
-                  <BadgeCheck className="h-5 w-5" />
-                </div>
+                {isVerifiedStudent(displayProfile!.email) && (
+                  <div className="absolute right-0 bottom-2 rounded-full bg-emerald-500 p-2 text-white shadow-lg">
+                    <BadgeCheck className="h-5 w-5" />
+                  </div>
+                )}
               </div>
 
-              <span className="inline-block rounded-full bg-emerald-100 px-4 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
-                Sinh viên xác thực
-              </span>
+              {isVerifiedStudent(displayProfile!.email) && (
+                <span className="inline-block rounded-full bg-emerald-100 px-4 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
+                  Sinh viên xác thực
+                </span>
+              )}
               <h2 className="mt-4 text-2xl font-bold tracking-tight leading-tight">{displayProfile!.displayName}</h2>
               <p className="mt-2 text-sm leading-relaxed text-[var(--color-muted-foreground)]">
                 {displayProfile!.faculty || 'Chưa cập nhật khoa'}
@@ -335,7 +357,7 @@ export default function Profile() {
             <div className="overflow-hidden rounded-2xl bg-white p-5 shadow-[0_4px_12px_rgba(0,0,0,0.08)] sm:p-6 hover:shadow-[0_8px_20px_rgba(0,0,0,0.12)] transition-shadow duration-300">
               <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">Đánh giá trung bình</p>
               <p className="mt-3 text-4xl font-bold tracking-tight leading-none">
-                {displayProfile!.ratingScore > 0 ? displayProfile!.ratingScore.toFixed(1) : '0.0'}
+                {rating.toFixed(1)}
                 <span className="text-xl ml-1 font-semibold text-gray-400">/ 5</span>
               </p>
               <div className="mt-3 flex gap-1.5">
@@ -343,7 +365,7 @@ export default function Profile() {
                   <Star
                     key={index}
                     className={`h-4 w-4 ${
-                      index < Math.round(displayProfile!.ratingScore)
+                      index < Math.round(rating)
                         ? 'fill-yellow-400 text-yellow-400'
                         : 'text-gray-200'
                     }`}
@@ -365,7 +387,7 @@ export default function Profile() {
 
             <div className="overflow-hidden rounded-2xl bg-white p-5 shadow-[0_4px_12px_rgba(0,0,0,0.08)] sm:p-6 hover:shadow-[0_8px_20px_rgba(0,0,0,0.12)] transition-shadow duration-300 sm:col-span-2 lg:col-span-1">
               <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">Đã hoàn thành</p>
-              <p className="mt-3 text-4xl font-bold tracking-tight leading-none">{completedJobs.length}</p>
+              <p className="mt-3 text-4xl font-bold tracking-tight leading-none">{activityError ? '—' : workedCount}</p>
               <p className="mt-1 text-sm text-[var(--color-muted-foreground)]">Công việc</p>
             </div>
           </div>
@@ -538,11 +560,7 @@ export default function Profile() {
                               : 'bg-gray-200 text-gray-700'
                         }`}
                       >
-                        {job.status === 'completed'
-                          ? 'Hoàn thành'
-                          : job.status === 'in-progress'
-                            ? 'Đang thực hiện'
-                            : 'Mở'}
+                        {jobStatusLabel(job.status)}
                       </span>
                     </article>
                   ))}
@@ -557,7 +575,9 @@ export default function Profile() {
                       className="rounded-lg bg-gray-50 p-4 hover:bg-gray-100 transition-colors"
                     >
                       <div className="flex items-center justify-between gap-3">
-                        <p className="text-sm font-semibold text-gray-900">Từ người thuê</p>
+                        <p className="text-sm font-semibold text-gray-900">
+                          {rating.type === 'worker-to-poster' ? 'Từ người làm' : 'Từ người thuê'}
+                        </p>
                         <span className="flex items-center gap-1 text-sm font-semibold text-amber-500">
                           <Star className="h-4 w-4 fill-current" />
                           {rating.score.toFixed(1)}
@@ -573,13 +593,13 @@ export default function Profile() {
 
               {!loadingActivity && activeTab !== 'reviews' && (activeTab === 'all' ? myJobs : completedJobs).length === 0 && (
                 <div className="rounded-lg border border-dashed border-gray-200 px-4 py-12 text-center text-sm text-[var(--color-muted-foreground)]">
-                  Chưa có hoạt động nào
+                  {activityError ? 'Không tải được lịch sử hoạt động' : 'Chưa có hoạt động nào'}
                 </div>
               )}
 
               {!loadingActivity && activeTab === 'reviews' && myRatings.length === 0 && (
                 <div className="rounded-lg border border-dashed border-gray-200 px-4 py-12 text-center text-sm text-[var(--color-muted-foreground)]">
-                  Chưa có đánh giá
+                  {activityError ? 'Không tải được đánh giá' : 'Chưa có đánh giá'}
                 </div>
               )}
             </div>
@@ -693,7 +713,10 @@ export default function Profile() {
                     Lưu thay đổi
                   </button>
                   <button
-                    onClick={() => setIsEditing(false)}
+                    onClick={() => {
+                      setForm(profileForm(userProfile));
+                      setIsEditing(false);
+                    }}
                     className="rounded-lg border border-gray-200 px-5 py-2.5 text-sm font-semibold text-[var(--color-muted-foreground)] hover:bg-gray-50 transition"
                   >
                     Hủy

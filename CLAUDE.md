@@ -12,7 +12,7 @@ Campus task marketplace for HCMUT (React 19 + TypeScript + Vite 8 + Tailwind v4 
 
 ## Prerequisites
 - Node 24; Java ≥ 11 (Firestore rules tests on the emulator); `gh` logged in.
-- gitleaks v8.21.2 for the secret scan: a binary on PATH (or `UJ_GITLEAKS=<path>`), else Docker. `--full` stays green without it (regex scan only), but `uj-merge.mjs` refuses to merge unless gitleaks ran clean.
+- gitleaks v8.21.2 for the secret scan: a binary on PATH (or `UJ_GITLEAKS=<path>`), else Docker. `--full` stays green without it (regex scan only), but `uj-merge.mjs` refuses to merge unless gitleaks ran clean over both the `<merge-base>..HEAD` history and the changed files. The scan uses the default rules only: `.gitleaks.toml`, `.gitleaksignore` and `gitleaks:allow` in the repo have no effect.
 - Claude Code plugins: `superpowers`, `pr-review-toolkit`, `feature-dev`, `commit-commands` (all from `claude-plugins-official`).
 
 ## Commands

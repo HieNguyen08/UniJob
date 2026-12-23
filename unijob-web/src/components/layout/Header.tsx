@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import toast from 'react-hot-toast';
+import { loginErrorMessage } from '@/lib/loginError';
 import Avatar from '@/components/Avatar';
 import NotificationBell from './NotificationBell';
 
@@ -24,6 +25,8 @@ export default function Header() {
       navigate('/dashboard');
     } catch (error) {
       console.error('Login failed:', error);
+      const message = loginErrorMessage(error);
+      if (message) toast.error(message);
     }
   };
 

@@ -1,4 +1,4 @@
-import { getApps } from 'firebase-admin/app';
+import { deleteApp, getApps } from 'firebase-admin/app';
 import { describe, expect, it, vi } from 'vitest';
 
 describe('admin', () => {
@@ -11,6 +11,15 @@ describe('admin', () => {
   it('re-exports REGION', async () => {
     const { REGION } = await import('../../src/admin.js');
     expect(REGION).toBe('asia-southeast1');
+  });
+
+  it('defaultBucket is the bucket named in FIREBASE_CONFIG', async () => {
+    vi.stubEnv('FIREBASE_CONFIG', JSON.stringify({ projectId: 'demo-unijob', storageBucket: 'demo-unijob.appspot.com' }));
+    await Promise.all(getApps().map((a) => deleteApp(a)));
+    vi.resetModules();
+    const { defaultBucket } = await import('../../src/admin.js');
+    expect(defaultBucket().name).toBe('demo-unijob.appspot.com');
+    vi.unstubAllEnvs();
   });
 
   it('re-importing after a module reset reuses the existing default app', async () => {

@@ -5,9 +5,12 @@ export type UserFacingCode =
   | 'failed-precondition'
   | 'unauthenticated';
 
+/** Local text per user-facing code. 'resource-exhausted' only where the callable has a quota. */
+export type CodeMessages = Readonly<Record<UserFacingCode, string> & { 'resource-exhausted'?: string }>;
+
 interface CallableErrorOptions {
   /** Local Vietnamese text per user-facing code (used when the message is not a known server string). */
-  codeMessages: Readonly<Record<UserFacingCode, string>>;
+  codeMessages: CodeMessages;
   /** Exact server messages that may be shown verbatim. */
   serverMessages: ReadonlySet<string>;
   fallback: string;

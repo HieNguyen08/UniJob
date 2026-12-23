@@ -27,7 +27,16 @@ import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 
 let env: RulesTestEnvironment;
 
-const as = (uid: string) => env.authenticatedContext(uid).firestore();
+// Default token = a verified HCMUT Google account, so a denied call is denied by the rule under test, not by the membership check.
+const as = (uid: string, token: Record<string, unknown> = {}) =>
+  env
+    .authenticatedContext(uid, {
+      email: `${uid}@hcmut.edu.vn`,
+      email_verified: true,
+      firebase: { sign_in_provider: 'google.com' },
+      ...token,
+    })
+    .firestore();
 const anon = () => env.unauthenticatedContext().firestore();
 
 beforeAll(async () => {
@@ -47,6 +56,7 @@ beforeEach(async () => {
     const db = ctx.firestore();
     await setDoc(doc(db, 'users/alice'), { uid: 'alice', displayName: 'Alice' });
     await setDoc(doc(db, 'users/bob'), { uid: 'bob', displayName: 'Bob' });
+    await setDoc(doc(db, 'users/poster'), { uid: 'poster', displayName: 'Poster', photoURL: 'https://x.co/poster.png' });
     await setDoc(doc(db, 'jobs/job1'), {
       title: 'Nhập liệu',
       postedBy: 'poster',
@@ -67,6 +77,63 @@ beforeEach(async () => {
       status: 'pending',
     });
     await setDoc(doc(db, 'notifications/n1'), { userId: 'alice', message: 'hi', read: false });
+  });
+});
+
+// Keep in sync with the same table in storage.rules.test.ts and requireVerifiedMember (functions/src/lib/auth.ts).
+const google = { sign_in_provider: 'google.com' };
+const NOT_MEMBERS: [string, Record<string, unknown>][] = [
+  ['no email', { email_verified: true, firebase: google }],
+  ['no email_verified', { email: 'eve@hcmut.edu.vn', firebase: google }],
+  ['an unverified email', { email: 'eve@hcmut.edu.vn', email_verified: false, firebase: google }],
+  ['a non-boolean email_verified', { email: 'eve@hcmut.edu.vn', email_verified: 'true', firebase: google }],
+  ['a non-string email', { email: 5, email_verified: true, firebase: google }],
+  ['the anonymous provider', { email: 'eve@hcmut.edu.vn', email_verified: true, firebase: { sign_in_provider: 'anonymous' } }],
+  ['no sign-in provider', { email: 'eve@hcmut.edu.vn', email_verified: true, firebase: {} }],
+  ...[
+    'eve@gmail.com', 'eve@hcmut.edu.vn.evil.com', 'eve@evil@hcmut.edu.vn', 'eve@sub.hcmut.edu.vn', 'eve@evilhcmut.edu.vn',
+    'eve@hcmutxedu.vn', 'eve@hcmut.edu.vnx', '@hcmut.edu.vn', 'hcmut.edu.vn', '', 'eve@hcmut.edu.vn@evil.com', 'eve@hcmut.edu.vn\n', 'a b@hcmut.edu.vn',
+  ].map((email): [string, Record<string, unknown>] => [`email ${JSON.stringify(email)}`, { email, email_verified: true, firebase: google }]),
+];
+describe('verified HCMUT membership', () => {
+  // eve has a profile, a job, an application, a payment and a notification, so only the token can cause a denial
+  const profile = { uid: 'eve', displayName: 'Eve', photoURL: '' };
+  const job = () => ({
+    title: 'x', postedBy: 'eve', postedByName: 'Eve', postedByPhoto: '', status: 'open', applicants: [], assignedTo: [], createdAt: serverTimestamp(),
+  });
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users/eve'), profile);
+      await setDoc(doc(db, 'jobs/evejob'), { title: 'x', postedBy: 'eve', applicants: [], status: 'open' });
+      await setDoc(doc(db, 'applications/job1_eve'), { jobId: 'job1', applicantId: 'eve', status: 'pending' });
+      await setDoc(doc(db, 'payments/evepay'), { jobId: 'evejob', payerId: 'eve', payeeId: 'bob', status: 'held' });
+      await setDoc(doc(db, 'notifications/even'), { userId: 'eve', message: 'hi', read: false });
+      await setDoc(doc(db, 'workHistory/evewh'), { user1: 'eve', user2: 'bob' });
+      await setDoc(doc(db, 'ratings/evert'), { toUserId: 'eve', score: 5 });
+    });
+  });
+  type Db = ReturnType<typeof as>;
+  const ops: [string, (db: Db) => Promise<unknown>][] = [
+    ...['users/eve', 'users/alice', 'jobs/job1', 'applications/job1_eve', 'payments/evepay', 'notifications/even', 'workHistory/evewh', 'ratings/evert', 'jobCompletions/evejob']
+      .map((path): [string, (db: Db) => Promise<unknown>] => [`get ${path}`, (db) => getDoc(doc(db, path))]),
+    ['list jobs', (db) => getDocs(collection(db, 'jobs'))],
+    ['update own profile', (db) => updateDoc(doc(db, 'users/eve'), { bio: 'x' })],
+    ['update own job', (db) => updateDoc(doc(db, 'jobs/evejob'), { title: 'y' })],
+    ['apply', (db) => updateDoc(doc(db, 'jobs/job1'), { applicants: ['carol', 'eve'] })],
+    ['mark own notification read', (db) => updateDoc(doc(db, 'notifications/even'), { read: true })],
+    ['create a job', (db) => setDoc(doc(db, 'jobs/evenew'), job())],
+    ['delete own job', (db) => deleteDoc(doc(db, 'jobs/evejob'))],
+  ];
+  it.each(NOT_MEMBERS)('denies every read and write for %s', async (_label, token) => {
+    const db = env.authenticatedContext('eve', token).firestore();
+    for (const [, op] of ops) await assertFails(op(db));
+    await assertFails(setDoc(doc(env.authenticatedContext('eve2', token).firestore(), 'users/eve2'), { uid: 'eve2', displayName: 'E', email: token.email ?? '' }));
+  });
+  it.each(['eve@hcmut.edu.vn', 'Eve.Nguyen_K22@HCMUT.edu.VN', 'eve+tag@hcmut.edu.vn'])('allows the same operations for a verified %s', async (email) => {
+    const db = as('eve', { email });
+    for (const [, op] of ops) await assertSucceeds(op(db));
+    await assertSucceeds(setDoc(doc(as('eve2', { email }), 'users/eve2'), { uid: 'eve2', displayName: 'E', email }));
   });
 });
 
@@ -101,6 +168,16 @@ describe('users', () => {
     for (const k of ['ratingScore', 'totalRatings', 'activeJobCount', 'maxJobLimit']) delete bare[k];
     await assertSucceeds(setDoc(doc(as('newbie2'), 'users/newbie2'), bare));
   });
+  it('the email stored at sign-up must be the token email (the profile badge "Sinh viên xác thực" relies on it)', async () => {
+    const ref = doc(as('newbie'), 'users/newbie');
+    await assertFails(setDoc(ref, { ...signIn('newbie'), email: 'hieu.truong@hcmut.edu.vn' }));
+    await assertFails(setDoc(ref, { ...signIn('newbie'), email: '' }));
+    await assertFails(setDoc(ref, { ...signIn('newbie'), email: null }));
+    const noEmail: Record<string, unknown> = signIn('newbie');
+    delete noEmail.email;
+    await assertFails(setDoc(ref, noEmail));
+    await assertSucceeds(setDoc(ref, signIn('newbie'))); // sanity
+  });
   it('a user cannot create a profile for someone else or with a foreign uid', async () => {
     await assertFails(setDoc(doc(as('alice'), 'users/eve'), signIn('eve')));
     await assertFails(setDoc(doc(as('newbie'), 'users/newbie'), { ...signIn('newbie'), uid: 'bob' }));
@@ -129,7 +206,7 @@ describe('users', () => {
     await assertSucceeds(getDoc(ref)); // sanity
   });
   describe('server profile stub completion', () => {
-    const asEmail = (uid: string, email: string) => env.authenticatedContext(uid, { email }).firestore();
+    const asEmail = (uid: string, email: string) => as(uid, { email });
     const seedStub = (uid: string, extra: Record<string, unknown> = {}) =>
       env.withSecurityRulesDisabled((ctx) =>
         setDoc(doc(ctx.firestore(), `users/${uid}`), { uid, stub: true, ratingScore: 3, totalRatings: 2, penaltyPoints: 10, ...extra }));
@@ -212,10 +289,15 @@ describe('jobs', () => {
       updateDoc(doc(as('alice'), 'jobs/job1'), { applicants: ['carol', 'alice'], updatedAt: serverTimestamp() }),
     );
   });
-  // same shape as createJob: createdAt is the server time
+  // same shape as createJob: createdAt is the server time, postedByName/postedByPhoto come from the seeded profile
+  const profileOf: Record<string, { postedByName: string; postedByPhoto: string }> = {
+    alice: { postedByName: 'Alice', postedByPhoto: '' },
+    poster: { postedByName: 'Poster', postedByPhoto: 'https://x.co/poster.png' },
+  };
   const newJob = (postedBy: string, extra: Record<string, unknown> = {}) => ({
     title: 'x',
     postedBy,
+    ...profileOf[postedBy],
     status: 'open',
     applicants: [],
     assignedTo: [],
@@ -229,7 +311,7 @@ describe('jobs', () => {
   const inPast = () => Timestamp.fromMillis(Date.now() - 60_000);
   it('job create must set postedBy to the caller', async () => {
     await assertSucceeds(setDoc(doc(as('alice'), 'jobs/mine'), newJob('alice')));
-    await assertFails(setDoc(doc(as('alice'), 'jobs/forged'), newJob('bob')));
+    await assertFails(setDoc(doc(as('alice'), 'jobs/forged'), newJob('alice', { postedBy: 'bob' })));
   });
   it('job create must start open with no applicants or assignees', async () => {
     await assertFails(setDoc(doc(as('alice'), 'jobs/j2'), newJob('alice', { status: 'completed' })));
@@ -342,7 +424,7 @@ describe('jobs', () => {
     await assertFails(updateDoc(doc(as('poster'), 'jobs/ipj'), { status: 'completed', updatedAt: serverTimestamp() }));
     await assertFails(updateDoc(doc(as('carol'), 'jobs/ipj'), { status: 'completed', updatedAt: serverTimestamp() }));
     // sanity: other poster edits on the same in-progress job still work
-    await assertSucceeds(updateDoc(doc(as('poster'), 'jobs/ipj'), { title: 'Mới', updatedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(as('poster'), 'jobs/ipj'), { location: 'Mới', updatedAt: serverTimestamp() }));
   });
   it('poster cannot cancel an in-progress job while escrow is held (only the cancelJob callable)', async () => {
     await seedJob('paid', { status: 'in-progress', assignedTo: ['carol'], paymentStatus: 'held' });
@@ -356,7 +438,7 @@ describe('jobs', () => {
     // sanity: the same poster still cancels an open job in the same setup, and still edits the in-progress one
     await seedJob('paidopen', { status: 'open' });
     await assertSucceeds(updateDoc(doc(as('poster'), 'jobs/paidopen'), { status: 'cancelled', updatedAt: serverTimestamp() }));
-    await assertSucceeds(updateDoc(doc(as('poster'), 'jobs/paid'), { title: 'Mới', updatedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(as('poster'), 'jobs/paid'), { location: 'Mới', updatedAt: serverTimestamp() }));
   });
   describe('poster status transitions', () => {
     const setStatus = (id: string, status: string) =>
@@ -388,7 +470,7 @@ describe('jobs', () => {
       await seedJob('cr', { status: 'open' });
       await assertFails(updateDoc(doc(as('poster'), 'jobs/cr'), { status: 'cancelled', cancelReason: 'expired' }));
       await assertFails(updateDoc(doc(as('poster'), 'jobs/cr'), { cancelReason: 'expired' }));
-      await assertFails(setDoc(doc(as('poster'), 'jobs/cr-new'), { title: 'x', postedBy: 'poster', status: 'open', applicants: [], assignedTo: [], cancelReason: 'expired' }));
+      await assertFails(setDoc(doc(as('poster'), 'jobs/cr-new'), newJob('poster', { cancelReason: 'expired' })));
       // sanity (posterCancelJob): the same cancel without cancelReason succeeds
       await assertSucceeds(updateDoc(doc(as('poster'), 'jobs/cr'), { status: 'cancelled' }));
     });
@@ -397,7 +479,7 @@ describe('jobs', () => {
       await assertFails(updateDoc(doc(as('poster'), 'jobs/crx'), { cancelReason: 'poster' }));
       await assertFails(updateDoc(doc(as('poster'), 'jobs/crx'), { cancelReason: deleteField() }));
       // sanity: other poster edits on that job still work
-      await assertSucceeds(updateDoc(doc(as('poster'), 'jobs/crx'), { title: 'Mới' }));
+      await assertSucceeds(updateDoc(doc(as('poster'), 'jobs/crx'), { location: 'Mới' }));
     });
     it('only the server sets cancelledBy', async () => {
       await seedJob('cb', { status: 'open' });
@@ -405,7 +487,7 @@ describe('jobs', () => {
       await assertFails(updateDoc(doc(as('poster'), 'jobs/cb'), { cancelledBy: 'poster' }));
       await seedJob('cbx', { status: 'cancelled', cancelledBy: 'poster' });
       await assertFails(updateDoc(doc(as('poster'), 'jobs/cbx'), { cancelledBy: deleteField() }));
-      await assertSucceeds(updateDoc(doc(as('poster'), 'jobs/cbx'), { title: 'Mới' })); // sanity
+      await assertSucceeds(updateDoc(doc(as('poster'), 'jobs/cbx'), { location: 'Mới' })); // sanity
       await assertSucceeds(updateDoc(doc(as('poster'), 'jobs/cb'), { status: 'cancelled' })); // sanity
     });
     it('only the server sets cancelledAt', async () => {
@@ -415,7 +497,7 @@ describe('jobs', () => {
       await assertFails(setDoc(doc(as('poster'), 'jobs/ca-new'), newJob('poster', { cancelledAt: serverTimestamp() })));
       await seedJob('cax', { status: 'cancelled', cancelledAt: inPast() });
       await assertFails(updateDoc(doc(as('poster'), 'jobs/cax'), { cancelledAt: deleteField() }));
-      await assertSucceeds(updateDoc(doc(as('poster'), 'jobs/cax'), { title: 'Mới' })); // sanity
+      await assertSucceeds(updateDoc(doc(as('poster'), 'jobs/cax'), { location: 'Mới' })); // sanity
       await assertSucceeds(updateDoc(doc(as('poster'), 'jobs/ca'), { status: 'cancelled' })); // sanity
     });
     it('open -> cancelled cannot change assignedTo in the same write', async () => {
@@ -434,7 +516,7 @@ describe('jobs', () => {
       await assertSucceeds(updateDoc(ref, { deadline: null })); // remove the deadline
       await seedJob('dl0', { status: 'in-progress', assignedTo: ['carol'], deadline: null });
       await assertFails(updateDoc(doc(as('poster'), 'jobs/dl0'), { deadline: later })); // old null: only null
-      await assertSucceeds(updateDoc(doc(as('poster'), 'jobs/dl0'), { title: 'Mới' })); // sanity
+      await assertSucceeds(updateDoc(doc(as('poster'), 'jobs/dl0'), { location: 'Mới' })); // sanity
       // while open the deadline can still be shortened (to a future time)
       await seedJob('dlo', { status: 'open', applicants: [], deadline: inFuture() });
       await assertSucceeds(updateDoc(doc(as('poster'), 'jobs/dlo'), { deadline: soon }));
@@ -492,7 +574,7 @@ describe('jobs', () => {
     await assertFails(updateDoc(ip, { payment: 1 }));
     await assertFails(updateDoc(ip, { paymentType: 'hourly' }));
     await assertFails(updateDoc(ip, { payment: 1, paymentType: 'hourly', updatedAt: serverTimestamp() }));
-    await assertSucceeds(updateDoc(ip, { title: 'Mới', updatedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(ip, { location: 'Mới', updatedAt: serverTimestamp() }));
     // not together with the assignment (the price must not change in the accept batch)
     await env.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), 'jobs/swap'), { title: 'x', postedBy: 'poster', applicants: ['alice'], assignedTo: [], status: 'open', payment: 100000, paymentType: 'fixed' });
@@ -581,7 +663,7 @@ describe('jobs', () => {
     await assertFails(updateDoc(doc(as('poster'), 'jobs/job1'), { paymentStatus: 'held' }));
     await assertFails(updateDoc(doc(as('carol'), 'jobs/ps'), { paymentStatus: 'released' }));
     // sanity: other poster edits on the same job still work while the server-set paymentStatus stays
-    await assertSucceeds(updateDoc(j, { title: 'Mới', updatedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(j, { location: 'Mới', updatedAt: serverTimestamp() }));
   });
   it('job create accepts deadline null (no deadline) or a future timestamp, and a payload without the key', async () => {
     await assertSucceeds(setDoc(doc(as('alice'), 'jobs/d1'), newJob('alice', { deadline: null })));
@@ -716,6 +798,164 @@ describe('jobs', () => {
         updatedAt: serverTimestamp(),
       }),
     );
+  });
+  describe('poster identity (postedByName / postedByPhoto / isAnonymous)', () => {
+    const PHOTO = 'https://x.co/poster.png';
+    const ANON = { isAnonymous: true, postedByName: 'Ẩn danh', postedByPhoto: '' };
+    const REAL = { isAnonymous: false, postedByName: 'Poster', postedByPhoto: PHOTO };
+    const create = (id: string, extra: Record<string, unknown>, uid = 'poster') =>
+      setDoc(doc(as(uid), `jobs/${id}`), newJob(uid, extra));
+    const edit = (id: string, data: Record<string, unknown>) =>
+      updateDoc(doc(as('poster'), `jobs/${id}`), { ...data, updatedAt: serverTimestamp() });
+
+    it('create: the name and photo of the own profile are allowed (a missing photoURL counts as empty)', async () => {
+      await assertSucceeds(create('i1', REAL));
+      await assertSucceeds(create('i2', { isAnonymous: false, postedByName: 'Alice', postedByPhoto: '' }, 'alice'));
+    });
+    it.each([
+      ['another name', { postedByName: 'Phòng Đào tạo HCMUT' }],
+      ['another photo', { postedByPhoto: 'https://x.co/logo.png' }],
+      ['an empty photo while the profile has one', { postedByPhoto: '' }],
+      ['the anonymous label without isAnonymous', { ...ANON, isAnonymous: false }],
+      ['isAnonymous with the real name', { ...REAL, isAnonymous: true, postedByPhoto: '' }],
+      ['isAnonymous with a photo', { ...ANON, postedByPhoto: PHOTO }],
+      ['isAnonymous with a forged name', { ...ANON, postedByName: 'Phòng Đào tạo HCMUT' }],
+      ['a non-boolean isAnonymous', { isAnonymous: 'yes' }],
+      ['a null name', { postedByName: null }],
+    ])('create: denies %s', async (_label, extra) => {
+      await assertFails(create('bad', { ...REAL, ...extra }));
+      await assertSucceeds(create('bad', REAL)); // sanity: same doc, own identity
+    });
+    it('create: denies a payload without the name or the photo', async () => {
+      for (const key of ['postedByName', 'postedByPhoto']) {
+        const payload: Record<string, unknown> = newJob('poster', REAL);
+        delete payload[key];
+        await assertFails(setDoc(doc(as('poster'), 'jobs/nokey'), payload));
+      }
+    });
+    it('create: an anonymous job is allowed, also for a poster without a profile', async () => {
+      await assertSucceeds(create('i3', ANON));
+      await assertSucceeds(create('i4', ANON, 'noprofile'));
+    });
+    it('create: a non-anonymous job needs a profile with a displayName', async () => {
+      await assertFails(create('i5', { postedByName: 'X', postedByPhoto: '' }, 'noprofile'));
+      await assertFails(create('i5', { postedByName: '', postedByPhoto: '' }, 'noprofile'));
+      await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'users/noprofile'), { uid: 'noprofile', stub: true }));
+      await assertFails(create('i5', { postedByName: 'X', postedByPhoto: '' }, 'noprofile'));
+      await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'users/noprofile'), { displayName: 'X' }));
+      await assertSucceeds(create('i5', { postedByName: 'X', postedByPhoto: '' }, 'noprofile')); // sanity
+    });
+
+    it('update: other fields of a legacy job with a forged, stale or missing identity can still be edited', async () => {
+      await seedJob('leg', { postedByName: 'Tên cũ', postedByPhoto: 'https://x.co/old.png', isAnonymous: false });
+      await assertSucceeds(edit('leg', { title: 'Mới' }));
+      await assertSucceeds(edit('leg', { title: 'Mới 2', postedByName: 'Tên cũ' })); // unchanged value sent again
+      await assertSucceeds(edit('leg', { status: 'cancelled' }));
+      await assertSucceeds(edit('job1', { title: 'Mới' })); // job1 has none of the three fields
+    });
+    it.each([
+      ['a forged name', { postedByName: 'Phòng Đào tạo HCMUT' }],
+      ['a forged photo', { postedByPhoto: 'https://x.co/logo.png' }],
+      ['isAnonymous alone (the real name stays)', { isAnonymous: true }],
+      ['isAnonymous with a forged name', { ...ANON, postedByName: 'Phòng Đào tạo HCMUT' }],
+      ['a removed name', { postedByName: deleteField() }],
+      ['a removed photo', { postedByPhoto: deleteField() }],
+      ['a forged name next to a normal edit', { title: 'Mới', postedByName: 'Phòng Đào tạo HCMUT' }],
+    ])('update: denies %s', async (_label, data) => {
+      await seedJob('real', REAL);
+      await assertFails(edit('real', data));
+      await assertSucceeds(edit('real', { title: 'Mới' })); // sanity
+    });
+    it('update: an anonymous job cannot be flipped to non-anonymous while keeping the anonymous label', async () => {
+      await seedJob('an', ANON);
+      await assertFails(edit('an', { isAnonymous: false }));
+      await assertFails(edit('an', { isAnonymous: false, postedByName: 'Bob', postedByPhoto: '' }));
+      await assertFails(edit('an', { isAnonymous: deleteField() }));
+      await assertSucceeds(edit('an', REAL));
+    });
+    it('update: switching to anonymous and refreshing a stale identity from the profile are allowed', async () => {
+      await seedJob('sw', REAL);
+      await assertSucceeds(edit('sw', ANON));
+      await seedJob('st', { ...REAL, postedByName: 'Tên cũ' });
+      await assertSucceeds(edit('st', { postedByName: 'Poster' }));
+    });
+    it('update: the identity cannot be forged in the accept write', async () => {
+      await seedJob('acc', REAL);
+      await env.withSecurityRulesDisabled((ctx) =>
+        setDoc(doc(ctx.firestore(), 'applications/acc_carol'), { jobId: 'acc', applicantId: 'carol', status: 'accepted' }));
+      const accept = { assignedTo: ['carol'], status: 'in-progress' };
+      await assertFails(edit('acc', { ...accept, postedByName: 'Phòng Đào tạo HCMUT' }));
+      await assertSucceeds(edit('acc', accept)); // sanity
+    });
+  });
+  describe('agreed work (title, description, category, duration) is frozen once the job leaves open', () => {
+    const AGREED = { title: 'T', description: 'D', category: 'other', duration: '2h' };
+    const CHANGES: [string, unknown][] = [['title', 'Mới'], ['description', 'Mới'], ['category', 'it'], ['duration', '9h']];
+    const edit = (id: string, data: Record<string, unknown>) =>
+      updateDoc(doc(as('poster'), `jobs/${id}`), { ...data, updatedAt: serverTimestamp() });
+    it.each(CHANGES)('the poster can change %s while the job is open', async (field, value) => {
+      await seedJob('fz', AGREED);
+      await assertSucceeds(edit('fz', { [field]: value }));
+    });
+    it.each(['in-progress', 'completed', 'cancelled'])('a job that is %s: none of them changes, other fields still do', async (status) => {
+      await seedJob('fz', { ...AGREED, status, assignedTo: ['carol'] });
+      for (const [field, value] of CHANGES) {
+        await assertFails(edit('fz', { [field]: value }));
+        await assertFails(edit('fz', { [field]: deleteField() }));
+      }
+      await assertSucceeds(edit('fz', { ...AGREED, location: 'Mới' })); // sanity: same values sent again
+    });
+    it.each(CHANGES)('%s cannot change in the write that accepts or cancels', async (field, value) => {
+      await seedJob('fz', AGREED);
+      await env.withSecurityRulesDisabled((ctx) =>
+        setDoc(doc(ctx.firestore(), 'applications/fz_carol'), { jobId: 'fz', applicantId: 'carol', status: 'accepted' }));
+      const accept = { assignedTo: ['carol'], status: 'in-progress' };
+      await assertFails(edit('fz', { ...accept, [field]: value }));
+      await assertFails(edit('fz', { status: 'cancelled', [field]: value }));
+      await assertSucceeds(edit('fz', accept)); // sanity
+    });
+  });
+  // The rules engine aborts (denies) above 1000 expressions or 10 document reads per request.
+  describe('the largest legitimate writes stay under the rules limits', () => {
+    const REAL = { isAnonymous: false, postedByName: 'Poster', postedByPhoto: 'https://x.co/poster.png' };
+    it('create with every field and 10 attachments', async () => {
+      await assertSucceeds(setDoc(doc(as('poster'), 'jobs/big'), newJob('poster', {
+        ...REAL, description: 'd', category: 'other', faculty: 'CSE', location: 'online', isUrgent: true, payment: 1, paymentType: 'fixed',
+        duration: '2h', deadline: inFuture(), maxApplicants: 3, tags: ['a'], attachments: urlsFor('big', 10), updatedAt: serverTimestamp(),
+      })));
+    });
+    it('poster update of every editable field, and the accept write with every compatible field', async () => {
+      await seedJob('big', { payment: 1, paymentType: 'fixed', deadline: inFuture(), isAnonymous: true, postedByName: 'Ẩn danh', postedByPhoto: '' });
+      const later = (days: number) => Timestamp.fromMillis(Date.now() + days * 86_400_000);
+      const ref = doc(as('poster'), 'jobs/big');
+      await assertSucceeds(updateDoc(ref, {
+        ...REAL, title: 'Mới', description: 'Mới', category: 'it', duration: '9h', payment: 2, deadline: later(5), attachments: urlsFor('big', 10), updatedAt: serverTimestamp(),
+      }));
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'applications/big_carol'), { jobId: 'big', applicantId: 'carol', status: 'accepted' });
+        await updateDoc(doc(ctx.firestore(), 'jobs/big'), { postedByName: 'Tên cũ', attachments: [] });
+      });
+      await assertSucceeds(updateDoc(ref, {
+        ...REAL, location: 'Mới', deadline: later(9), attachments: urlsFor('big', 10), assignedTo: ['carol'], status: 'in-progress',
+        updatedAt: serverTimestamp(),
+      }));
+    });
+    it('accept batch that rejects 60 other applications', async () => {
+      const others = Array.from({ length: 60 }, (_, i) => `w${i}`);
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        const seed = writeBatch(ctx.firestore());
+        for (const uid of ['carol', ...others]) {
+          seed.set(doc(ctx.firestore(), `applications/job1_${uid}`), { jobId: 'job1', applicantId: uid, status: 'pending' });
+        }
+        await seed.commit();
+      });
+      const db = as('poster');
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'applications/job1_carol'), { status: 'accepted', updatedAt: serverTimestamp() });
+      batch.update(doc(db, 'jobs/job1'), { assignedTo: ['carol'], status: 'in-progress', updatedAt: serverTimestamp() });
+      for (const uid of others) batch.update(doc(db, `applications/job1_${uid}`), { status: 'rejected', updatedAt: serverTimestamp() });
+      await assertSucceeds(batch.commit());
+    });
   });
   it('applying requires an open job; withdrawing works in any status', async () => {
     await seedJob('done', { status: 'completed' });

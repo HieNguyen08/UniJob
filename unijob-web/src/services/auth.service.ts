@@ -6,7 +6,25 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc, setDoc, updateDoc, deleteField, serverTimestamp } from 'firebase/firestore';
 import { auth, googleProvider, db } from '@/lib/firebase';
+import { NOT_MEMBER_ERROR } from '@/lib/loginError';
+import { isValidSchoolEmail } from '@/lib/utils';
 import type { User } from '@/types';
+
+export { NOT_MEMBER_ERROR };
+
+/**
+ * Sign out and throw NOT_MEMBER_ERROR unless the account is a verified HCMUT member. Call it before any
+ * Firestore access: the rules deny every read and write of other accounts.
+ */
+export async function requireHcmutMember(user: FirebaseUser): Promise<void> {
+  if (user.emailVerified && !user.isAnonymous && isValidSchoolEmail(user.email)) return;
+  try {
+    await signOut();
+  } catch (error) {
+    console.error('Error signing out a non-HCMUT account:', error);
+  }
+  throw new Error(NOT_MEMBER_ERROR);
+}
 
 /**
  * Sign in with Google (restricted to school email)
@@ -14,6 +32,7 @@ import type { User } from '@/types';
 export async function signInWithGoogle(): Promise<FirebaseUser> {
   const result = await signInWithPopup(auth, googleProvider);
   const user = result.user;
+  await requireHcmutMember(user);
 
   // Check if user profile exists, if not create one
   const userRef = doc(db, 'users', user.uid);

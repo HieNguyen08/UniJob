@@ -20,6 +20,10 @@
 - Nâng Vite lên 8.3 (bản stable), vá các lỗ hổng high/critical từ `npm audit`, dọn lỗi ESLint.
 
 ### Fixed
+- "Lưu nháp" không còn đăng công khai công việc: bản nháp lưu trên trình duyệt và tự điền lại khi mở trang đăng việc (không gồm tệp đính kèm).
+- Bộ lọc Online/Offline giờ đọc đúng hình thức làm việc của job (trước đây so với tag nên hầu như không ra kết quả). Bấm "Áp dụng" không còn ngầm lọc lương 50.000đ–500.000đ; kéo hết thang nghĩa là "từ mức này trở lên". Lọc theo danh mục và việc gấp hiện thành thẻ gỡ được.
+- Bỏ điểm đánh giá 4.8 giả: người đăng chưa có đánh giá hiện "Mới".
+- Trang chi tiết công việc báo lỗi và cho thử lại khi không tải được, thay vì đứng ở khung chờ. Kết quả lọc cũ về chậm không còn ghi đè kết quả mới.
 - Ứng tuyển giờ lưu người ứng tuyển vào job, nên không ứng tuyển trùng được nữa. Chấp nhận ứng viên giờ gán người làm và chuyển job sang "đang làm". Cả hai thao tác ghi nguyên tử.
 - Người làm hủy việc giờ hoạt động (trước đây bị rules chặn): server mở lại job để tìm người khác, trừ điểm uy tín theo thời gian còn lại đến hạn chót và báo cho người đăng. Điểm trung bình đánh giá giờ được server cập nhật sau mỗi đánh giá.
 

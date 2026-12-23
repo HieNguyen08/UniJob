@@ -6,7 +6,7 @@ import { getPaymentForJob } from '@/services/payment.service';
 import Avatar from '@/components/Avatar';
 import { getUserById } from '@/services/user.service';
 import { toggleBookmark, getBookmarkedJobIds } from '@/services/bookmark.service';
-import type { Job, User, Payment } from '@/types';
+import type { Job, PublicUser, Payment } from '@/types';
 import { JOB_CATEGORIES, PAYMENT_TYPES } from '@/lib/constants';
 import { formatCurrency } from '@/lib/utils';
 import { formatDeadline } from '@/lib/deadline';
@@ -38,7 +38,7 @@ export default function JobDetail() {
   const navigate = useNavigate();
   const { isAuthenticated, userProfile } = useAuthStore();
   const [job, setJob] = useState<Job | null>(null);
-  const [poster, setPoster] = useState<User | null>(null);
+  const [poster, setPoster] = useState<PublicUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [applyMessage, setApplyMessage] = useState('');
@@ -138,7 +138,7 @@ export default function JobDetail() {
     if (hasApplied) { toast.error('Bạn đã ứng tuyển công việc này rồi!'); return; }
     setApplying(true);
     try {
-      await applyForJob(id!, userProfile.uid, userProfile.displayName, userProfile.photoURL || '', applyMessage);
+      await applyForJob(id!, userProfile.uid, applyMessage);
       setJob((prev) =>
         prev ? { ...prev, applicants: [...(prev.applicants || []), userProfile.uid] } : prev
       );

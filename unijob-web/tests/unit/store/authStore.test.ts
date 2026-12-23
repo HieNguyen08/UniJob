@@ -4,8 +4,7 @@ vi.mock('firebase/auth', () => ({ signInWithPopup: vi.fn(), signOut: vi.fn(), on
 vi.mock('firebase/firestore', () => ({
   doc: vi.fn((_db: unknown, col: string, id: string) => ({ _path: `${col}/${id}` })),
   getDoc: vi.fn(),
-  setDoc: vi.fn(),
-  updateDoc: vi.fn(),
+  writeBatch: vi.fn(),
   serverTimestamp: vi.fn(),
   deleteField: vi.fn(),
 }));
@@ -13,7 +12,7 @@ vi.mock('@/lib/firebase', () => ({ auth: {}, googleProvider: {}, db: {} }));
 vi.mock('react-hot-toast', () => ({ default: { error: vi.fn() } }));
 
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
-import { getDoc, setDoc } from 'firebase/firestore';
+import { getDoc, writeBatch } from 'firebase/firestore';
 import toast from 'react-hot-toast';
 import { NOT_MEMBER_ERROR } from '@/services/auth.service';
 import { useAuthStore } from '@/store/authStore';
@@ -68,7 +67,7 @@ describe('login', () => {
     await expect(useAuthStore.getState().login()).rejects.toThrow(NOT_MEMBER_ERROR);
     expect(signOut).toHaveBeenCalled();
     expect(getDoc).not.toHaveBeenCalled();
-    expect(setDoc).not.toHaveBeenCalled();
+    expect(writeBatch).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
     expect(useAuthStore.getState()).toMatchObject({ firebaseUser: null, isAuthenticated: false, isLoading: false });
   });

@@ -1,30 +1,16 @@
-import {
-  doc,
-  updateDoc,
-  arrayUnion,
-  arrayRemove,
-  getDoc,
-} from 'firebase/firestore';
-import { db } from '@/lib/firebase';
+import { getCurrentUserProfile } from '@/services/auth.service';
+import { savePrivateProfile } from '@/services/privateProfile.service';
 
+/** Bookmarks are private: only the owner can read or change them. Returns the new state. */
 export async function toggleBookmark(userId: string, jobId: string): Promise<boolean> {
-  const userRef = doc(db, 'users', userId);
-  const userSnap = await getDoc(userRef);
-  if (!userSnap.exists()) throw new Error('Không tìm thấy hồ sơ người dùng');
-
-  const bookmarks: string[] = userSnap.data().bookmarks ?? [];
-  const isBookmarked = bookmarks.includes(jobId);
-
-  await updateDoc(userRef, {
-    bookmarks: isBookmarked ? arrayRemove(jobId) : arrayUnion(jobId),
+  let isBookmarked = false;
+  await savePrivateProfile(userId, ({ bookmarks }) => {
+    isBookmarked = !bookmarks.includes(jobId);
+    return { bookmarks: isBookmarked ? [...bookmarks, jobId] : bookmarks.filter((id) => id !== jobId) };
   });
-
-  return !isBookmarked; // return new state
+  return isBookmarked;
 }
 
 export async function getBookmarkedJobIds(userId: string): Promise<string[]> {
-  const userRef = doc(db, 'users', userId);
-  const userSnap = await getDoc(userRef);
-  if (!userSnap.exists()) return [];
-  return (userSnap.data().bookmarks as string[]) ?? [];
+  return (await getCurrentUserProfile(userId))?.bookmarks ?? [];
 }

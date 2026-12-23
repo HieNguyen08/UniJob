@@ -8,9 +8,10 @@ import { getRatingsByUser } from '@/services/rating.service';
 import { getCompletedWork } from '@/services/workHistory.service';
 import { computeGamification } from '@/services/gamification.service';
 import { FACULTIES, LEVELS } from '@/lib/constants';
-import { averageRating, displayNameError, isVerifiedStudent, jobStatusLabel, profileJobs } from '@/lib/profile';
+import { MAX_PHONE, MAX_STUDENT_ID } from '@/lib/privateProfile';
+import { averageRating, jobStatusLabel, profileJobs } from '@/lib/profile';
 import type { Job, Rating } from '@/types';
-import type { User } from '@/types/user';
+import type { PublicUser, User } from '@/types/user';
 import {
   Star,
   Mail,
@@ -34,7 +35,6 @@ type ActivityTab = 'all' | 'completed' | 'reviews';
 
 function profileForm(user: User | null) {
   return {
-    displayName: user?.displayName || '',
     faculty: user?.faculty || '',
     department: user?.department || '',
     studentId: user?.studentId || '',
@@ -63,12 +63,13 @@ function ProfileInner() {
   const navigate = useNavigate();
   const { userId } = useParams<{ userId?: string }>();
   const { userProfile, refreshProfile } = useAuthStore();
-  const [externalProfile, setExternalProfile] = useState<User | null>(null);
+  const [externalProfile, setExternalProfile] = useState<PublicUser | null>(null);
   const [loadingExternal, setLoadingExternal] = useState(true);
 
   // Determine if we're viewing someone else's profile
   const isViewingOther = !!userId && userId !== userProfile?.uid;
-  const displayProfile = isViewingOther ? externalProfile : userProfile;
+  // Email, phone and student id are only known for the own profile
+  const displayProfile: (PublicUser & Partial<User>) | null = isViewingOther ? externalProfile : userProfile;
 
   const [isEditing, setIsEditing] = useState(false);
   const [activeTab, setActiveTab] = useState<ActivityTab>('all');
@@ -180,14 +181,8 @@ function ProfileInner() {
   const rating = averageRating(displayProfile!);
 
   const handleSave = async () => {
-    const nameError = displayNameError(form.displayName);
-    if (nameError) {
-      toast.error(nameError);
-      return;
-    }
     try {
       await updateUserProfile(userProfile.uid, {
-        displayName: form.displayName.trim(),
         faculty: form.faculty,
         department: form.department,
         studentId: form.studentId,
@@ -235,14 +230,15 @@ function ProfileInner() {
                   size="xl"
                   className="h-full w-full border-4 border-emerald-100 shadow-lg text-6xl"
                 />
-                {isVerifiedStudent(displayProfile!.email) && (
+                {/* Signing in needs a verified HCMUT email, so this holds for the viewer; other people's email is private */}
+                {!isViewingOther && (
                   <div className="absolute right-0 bottom-2 rounded-full bg-emerald-500 p-2 text-white shadow-lg">
                     <BadgeCheck className="h-5 w-5" />
                   </div>
                 )}
               </div>
 
-              {isVerifiedStudent(displayProfile!.email) && (
+              {!isViewingOther && (
                 <span className="inline-block rounded-full bg-emerald-100 px-4 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
                   Sinh viên xác thực
                 </span>
@@ -617,16 +613,21 @@ function ProfileInner() {
               <div className="p-6">
                 <div className="grid gap-4 md:grid-cols-2">
                   <div>
-                    <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">Họ và tên</label>
+                    <label htmlFor="profile-name" className="mb-2 block text-xs font-semibold uppercase tracking-wider text-[var(--color-muted-foreground)]">Họ và tên</label>
                     <div className="relative">
                       <Award className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-[var(--color-muted-foreground)]" />
                       <input
+                        id="profile-name"
                         type="text"
-                        value={form.displayName}
-                        onChange={(e) => setForm({ ...form, displayName: e.target.value })}
-                        className="w-full rounded-lg border border-gray-200 py-2.5 pr-3 pl-10 text-sm outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 transition"
+                        value={userProfile.displayName}
+                        readOnly
+                        aria-describedby="profile-name-hint"
+                        className="w-full rounded-lg border border-gray-200 bg-gray-50 py-2.5 pr-3 pl-10 text-sm text-gray-600 outline-none"
                       />
                     </div>
+                    <p id="profile-name-hint" className="mt-1.5 text-xs text-[var(--color-muted-foreground)]">
+                      Họ tên lấy từ tài khoản Google HCMUT của bạn nên không sửa được tại đây.
+                    </p>
                   </div>
 
                   <div>
@@ -663,6 +664,7 @@ function ProfileInner() {
                     <input
                       type="text"
                       value={form.studentId}
+                      maxLength={MAX_STUDENT_ID}
                       onChange={(e) => setForm({ ...form, studentId: e.target.value })}
                       className="w-full rounded-lg border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 transition"
                     />
@@ -675,6 +677,7 @@ function ProfileInner() {
                       <input
                         type="tel"
                         value={form.phone}
+                        maxLength={MAX_PHONE}
                         onChange={(e) => setForm({ ...form, phone: e.target.value })}
                         className="w-full rounded-lg border border-gray-200 py-2.5 pr-3 pl-10 text-sm outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 transition"
                       />

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { averageRating, displayNameError, isVerifiedStudent, jobStatusLabel, profileJobs } from '@/lib/profile';
+import { averageRating, jobStatusLabel, profileJobs } from '@/lib/profile';
 import type { Job } from '@/types';
 
 describe('averageRating', () => {
@@ -9,22 +9,6 @@ describe('averageRating', () => {
   it('falls back to the score on profiles without an average', () => {
     expect(averageRating({ ratingScore: 4.2 })).toBe(4.2);
     expect(averageRating({} as never)).toBe(0);
-  });
-});
-
-describe('isVerifiedStudent', () => {
-  it('needs a school email', () => {
-    expect(isVerifiedStudent('a@hcmut.edu.vn')).toBe(true);
-    expect(isVerifiedStudent('a@gmail.com')).toBe(false);
-    expect(isVerifiedStudent(undefined)).toBe(false);
-  });
-});
-
-describe('displayNameError', () => {
-  it('rejects a blank name and one the application rules would refuse', () => {
-    expect(displayNameError('   ')).toMatch(/không được để trống/);
-    expect(displayNameError('a'.repeat(101))).toMatch(/100/);
-    expect(displayNameError('Nguyễn Văn A')).toBeNull();
   });
 });
 

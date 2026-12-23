@@ -82,13 +82,17 @@ describe('createJob', () => {
 describe('applyForJob', () => {
   beforeEach(() => {
     vi.mocked(getDoc).mockImplementation((async (ref: { _path: string }) =>
-      ref._path === 'applications/j1_u1' ? snap(false) : snap(true, { postedBy: 'p', title: 'T' })) as never);
+      ref._path === 'applications/j1_u1' ? snap(false) : snap(true, { displayName: 'Tên mới', photoURL: 'new.png' })) as never);
   });
 
   it('batches the application set and the applicants arrayUnion, then commits', async () => {
-    const id = await applyForJob('j1', 'u1', 'Name', 'photo', 'msg');
+    const id = await applyForJob('j1', 'u1', 'msg');
     expect(id).toBe('j1_u1');
-    expect(callFor(batchOps.set, 'applications/j1_u1')).toBeTruthy();
+    // the name and photo stored in the profile now (the rules compare with it)
+    expect(callFor(batchOps.set, 'applications/j1_u1')?.[1]).toEqual({
+      jobId: 'j1', applicantId: 'u1', applicantName: 'Tên mới', applicantPhoto: 'new.png', message: 'msg', status: 'pending',
+      createdAt: 'SERVER_TS', updatedAt: 'SERVER_TS',
+    });
     expect(callFor(batchOps.update, 'jobs/j1')?.[1]).toEqual({
       applicants: { _union: ['u1'] },
       updatedAt: 'SERVER_TS',
@@ -97,19 +101,26 @@ describe('applyForJob', () => {
     expect(setDoc).not.toHaveBeenCalled();
     expect(updateDoc).not.toHaveBeenCalled();
     expect(addDoc).not.toHaveBeenCalled(); // no client notification (server trigger sends new_application)
-    expect(getDoc).toHaveBeenCalledTimes(1); // only the already-applied check, no job read for a notification
+    // the already-applied check and the own profile; no job read for a notification
+    expect(vi.mocked(getDoc).mock.calls.map((c) => (c[0] as unknown as { _path: string })._path)).toEqual(['applications/j1_u1', 'users/u1']);
+  });
+
+  it('a profile without a name or photo can still apply (empty strings, as the rules expect)', async () => {
+    vi.mocked(getDoc).mockImplementation((async (ref: { _path: string }) => snap(ref._path === 'users/u1', { uid: 'u1' })) as never);
+    await applyForJob('j1', 'u1', 'msg');
+    expect(callFor(batchOps.set, 'applications/j1_u1')?.[1]).toMatchObject({ applicantName: '', applicantPhoto: '' });
   });
 
   it('throws and writes nothing when the application already exists', async () => {
     vi.mocked(getDoc).mockResolvedValue(snap(true) as never);
-    await expect(applyForJob('j1', 'u1', 'N', '', 'm')).rejects.toThrow('Bạn đã ứng tuyển công việc này rồi');
+    await expect(applyForJob('j1', 'u1', 'm')).rejects.toThrow('Bạn đã ứng tuyển công việc này rồi');
     expect(batchOps.set).not.toHaveBeenCalled();
     expect(batchOps.commit).not.toHaveBeenCalled();
   });
 
   it('surfaces a commit failure', async () => {
     batchOps.commit.mockRejectedValue(new Error('denied'));
-    await expect(applyForJob('j1', 'u1', 'N', '', 'm')).rejects.toThrow('denied');
+    await expect(applyForJob('j1', 'u1', 'm')).rejects.toThrow('denied');
   });
 });
 

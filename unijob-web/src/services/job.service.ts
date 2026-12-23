@@ -153,8 +153,6 @@ export async function hasAppliedToJob(jobId: string, userId: string): Promise<bo
 export async function applyForJob(
   jobId: string,
   applicantId: string,
-  applicantName: string,
-  applicantPhoto: string,
   message: string
 ): Promise<string> {
   const applicationId = `${jobId}_${applicantId}`;
@@ -162,13 +160,15 @@ export async function applyForJob(
   if ((await getDoc(appRef)).exists()) {
     throw new Error(ALREADY_APPLIED_MESSAGE);
   }
+  // The rules compare the name and photo with the profile as stored now, not with the caller's cached copy.
+  const profile = await getUserById(applicantId);
   // Atomic: đơn ứng tuyển + applicants của job cùng thành công hoặc cùng thất bại
   const batch = writeBatch(db);
   batch.set(appRef, {
     jobId,
     applicantId,
-    applicantName,
-    applicantPhoto,
+    applicantName: profile?.displayName ?? '',
+    applicantPhoto: profile?.photoURL ?? '',
     message,
     status: 'pending',
     createdAt: serverTimestamp(),

@@ -3,8 +3,8 @@ import { Timestamp } from 'firebase/firestore';
 /** Shown wherever a job deadline would be rendered but the job has none. */
 export const NO_DEADLINE_LABEL = 'Không có hạn';
 export const PAST_DEADLINE_ERROR = 'Hạn chót phải từ hôm nay trở đi';
-/** Thrown by createJob: the rules bind the poster name to the profile, so a profile without a name cannot post. */
-export const PROFILE_NAME_ERROR = 'Vui lòng cập nhật họ tên trong hồ sơ trước khi đăng việc';
+/** Thrown by createJob: the rules bind the poster name to the profile, and the server may not have written it yet. */
+export const PROFILE_NAME_ERROR = 'Hệ thống đang lấy họ tên cho hồ sơ của bạn từ tài khoản Google. Vui lòng thử lại sau ít phút hoặc đăng ẩn danh.';
 export const CREATE_JOB_FALLBACK_ERROR = 'Lỗi khi đăng việc';
 
 /** Vietnam is UTC+7 all year (no daylight saving). */

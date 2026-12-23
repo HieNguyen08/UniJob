@@ -1,33 +1,30 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
-vi.mock('firebase/firestore', () => ({
-  doc: vi.fn(() => ({})),
-  getDoc: vi.fn(),
-  updateDoc: vi.fn(),
-  arrayUnion: vi.fn((id: string) => ({ add: id })),
-  arrayRemove: vi.fn((id: string) => ({ remove: id })),
-}));
-vi.mock('@/lib/firebase', () => ({ db: {} }));
+vi.mock('@/services/auth.service', () => ({ getCurrentUserProfile: vi.fn() }));
+vi.mock('@/services/privateProfile.service', () => ({ savePrivateProfile: vi.fn() }));
 
-import { getDoc, updateDoc } from 'firebase/firestore';
+import { getCurrentUserProfile } from '@/services/auth.service';
 import { getBookmarkedJobIds, toggleBookmark } from '@/services/bookmark.service';
+import { savePrivateProfile } from '@/services/privateProfile.service';
 
-const user = (data?: Record<string, unknown>) => vi.mocked(getDoc).mockResolvedValue({ exists: () => !!data, data: () => data } as never);
+let saved: unknown;
+const current = (bookmarks: string[]) =>
+  vi.mocked(savePrivateProfile).mockImplementation(async (_uid, change) => { saved = change({ bookmarks } as never); });
 beforeEach(() => vi.clearAllMocks());
 
 it('fails instead of reporting "removed" when the profile does not exist', async () => {
-  user();
+  vi.mocked(savePrivateProfile).mockRejectedValue(new Error('Không tìm thấy hồ sơ người dùng'));
   await expect(toggleBookmark('u', 'j')).rejects.toThrow();
-  expect(updateDoc).not.toHaveBeenCalled();
 });
 
 it('adds, removes and lists bookmarks', async () => {
-  user({ bookmarks: ['a'] });
+  current(['a']);
   await expect(toggleBookmark('u', 'j')).resolves.toBe(true);
-  expect(updateDoc).toHaveBeenLastCalledWith({}, { bookmarks: { add: 'j' } });
+  expect(saved).toEqual({ bookmarks: ['a', 'j'] });
   await expect(toggleBookmark('u', 'a')).resolves.toBe(false);
-  expect(updateDoc).toHaveBeenLastCalledWith({}, { bookmarks: { remove: 'a' } });
+  expect(saved).toEqual({ bookmarks: [] });
+  vi.mocked(getCurrentUserProfile).mockResolvedValueOnce({ bookmarks: ['a'] } as never);
   await expect(getBookmarkedJobIds('u')).resolves.toEqual(['a']);
-  user();
+  vi.mocked(getCurrentUserProfile).mockResolvedValueOnce(null);
   await expect(getBookmarkedJobIds('u')).resolves.toEqual([]);
 });

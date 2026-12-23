@@ -7,7 +7,6 @@ import {
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
-  arrayRemove,
   arrayUnion,
   writeBatch,
   collection,
@@ -17,13 +16,14 @@ import {
   getDoc,
   getDocs,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 let env: RulesTestEnvironment;
 
@@ -105,6 +105,7 @@ describe('verified HCMUT membership', () => {
     await env.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
       await setDoc(doc(db, 'users/eve'), profile);
+      await setDoc(doc(db, 'userPrivate/eve'), { phone: '0901' });
       await setDoc(doc(db, 'jobs/evejob'), { title: 'x', postedBy: 'eve', applicants: [], status: 'open' });
       await setDoc(doc(db, 'applications/job1_eve'), { jobId: 'job1', applicantId: 'eve', status: 'pending' });
       await setDoc(doc(db, 'payments/evepay'), { jobId: 'evejob', payerId: 'eve', payeeId: 'bob', status: 'held' });
@@ -115,7 +116,7 @@ describe('verified HCMUT membership', () => {
   });
   type Db = ReturnType<typeof as>;
   const ops: [string, (db: Db) => Promise<unknown>][] = [
-    ...['users/eve', 'users/alice', 'jobs/job1', 'applications/job1_eve', 'payments/evepay', 'notifications/even', 'workHistory/evewh', 'ratings/evert', 'jobCompletions/evejob']
+    ...['users/eve', 'users/alice', 'userPrivate/eve', 'jobs/job1', 'applications/job1_eve', 'payments/evepay', 'notifications/even', 'workHistory/evewh', 'ratings/evert', 'jobCompletions/evejob']
       .map((path): [string, (db: Db) => Promise<unknown>] => [`get ${path}`, (db) => getDoc(doc(db, path))]),
     ['list jobs', (db) => getDocs(collection(db, 'jobs'))],
     ['update own profile', (db) => updateDoc(doc(db, 'users/eve'), { bio: 'x' })],
@@ -128,12 +129,14 @@ describe('verified HCMUT membership', () => {
   it.each(NOT_MEMBERS)('denies every read and write for %s', async (_label, token) => {
     const db = env.authenticatedContext('eve', token).firestore();
     for (const [, op] of ops) await assertFails(op(db));
-    await assertFails(setDoc(doc(env.authenticatedContext('eve2', token).firestore(), 'users/eve2'), { uid: 'eve2', displayName: 'E', email: token.email ?? '' }));
+    await assertFails(setDoc(doc(db, 'userPrivate/eve'), { email: token.email ?? '', updatedAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(env.authenticatedContext('eve2', token).firestore(), 'users/eve2'), { uid: 'eve2' }));
   });
   it.each(['eve@hcmut.edu.vn', 'Eve.Nguyen_K22@HCMUT.edu.VN', 'eve+tag@hcmut.edu.vn'])('allows the same operations for a verified %s', async (email) => {
     const db = as('eve', { email });
     for (const [, op] of ops) await assertSucceeds(op(db));
-    await assertSucceeds(setDoc(doc(as('eve2', { email }), 'users/eve2'), { uid: 'eve2', displayName: 'E', email }));
+    await assertSucceeds(setDoc(doc(db, 'userPrivate/eve'), { email, updatedAt: serverTimestamp() }));
+    await assertSucceeds(setDoc(doc(as('eve2', { email }), 'users/eve2'), { uid: 'eve2' }));
   });
 });
 
@@ -142,19 +145,20 @@ describe('users', () => {
     await assertFails(getDoc(doc(anon(), 'users/alice')));
   });
   it('a user can update their own profile', async () => {
-    await assertSucceeds(updateDoc(doc(as('alice'), 'users/alice'), { displayName: 'A' }));
+    await assertSucceeds(updateDoc(doc(as('alice'), 'users/alice'), { bio: 'A' }));
   });
   it("a user cannot update someone else's profile", async () => {
-    await assertFails(updateDoc(doc(as('alice'), 'users/bob'), { displayName: 'pwned' }));
+    await assertFails(updateDoc(doc(as('alice'), 'users/bob'), { bio: 'pwned' }));
   });
   // Since slice 6 the server (Cloud Functions) owns reputation and job counters on users/{uid}.
   const SERVER_OWNED = ['ratingScore', 'ratingAverage', 'totalRatings', 'penaltyPoints', 'activeJobCount', 'completedJobs', 'maxJobLimit', 'xp', 'level', 'badges', 'role', 'uid'];
   // exact shape of signInWithGoogle (auth.service.ts)
   const signIn = (uid: string) => ({
-    uid, email: `${uid}@hcmut.edu.vn`, displayName: uid, photoURL: '', faculty: '', department: '', studentId: '',
-    phone: '', bio: '', skills: [], bookmarks: [], ratingScore: 0, totalRatings: 0, activeJobCount: 0, maxJobLimit: 2,
+    uid, faculty: '', department: '', bio: '', skills: [], ratingScore: 0, totalRatings: 0, activeJobCount: 0, maxJobLimit: 2,
     isAnonymous: false, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
   });
+  const signInPrivate = (uid: string) => ({ email: `${uid}@hcmut.edu.vn`, phone: '', studentId: '', bookmarks: [], updatedAt: serverTimestamp() });
+  const PRIVATE: [string, unknown][] = [['email', 'newbie@hcmut.edu.vn'], ['phone', ''], ['studentId', '22'], ['bookmarks', []]];
   const seedReputation = () =>
     env.withSecurityRulesDisabled((ctx) =>
       updateDoc(doc(ctx.firestore(), 'users/alice'), {
@@ -168,15 +172,44 @@ describe('users', () => {
     for (const k of ['ratingScore', 'totalRatings', 'activeJobCount', 'maxJobLimit']) delete bare[k];
     await assertSucceeds(setDoc(doc(as('newbie2'), 'users/newbie2'), bare));
   });
-  it('the email stored at sign-up must be the token email (the profile badge "Sinh viên xác thực" relies on it)', async () => {
+  it('first sign-in batch: public and private doc together', async () => {
+    const db = as('newbie');
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'users/newbie'), signIn('newbie'));
+    batch.set(doc(db, 'userPrivate/newbie'), signInPrivate('newbie'));
+    await assertSucceeds(batch.commit());
+  });
+  it.each([...PRIVATE, ['displayName', 'newbie'], ['displayName', ''], ['photoURL', '']] as [string, unknown][])('a new profile cannot contain %s = %j', async (field, value) => {
     const ref = doc(as('newbie'), 'users/newbie');
-    await assertFails(setDoc(ref, { ...signIn('newbie'), email: 'hieu.truong@hcmut.edu.vn' }));
-    await assertFails(setDoc(ref, { ...signIn('newbie'), email: '' }));
-    await assertFails(setDoc(ref, { ...signIn('newbie'), email: null }));
-    const noEmail: Record<string, unknown> = signIn('newbie');
-    delete noEmail.email;
-    await assertFails(setDoc(ref, noEmail));
+    await assertFails(setDoc(ref, { ...signIn('newbie'), [field]: value }));
     await assertSucceeds(setDoc(ref, signIn('newbie'))); // sanity
+  });
+  it('the owner cannot change their name or photo (the server sets them from the Google account)', async () => {
+    const ref = doc(as('poster'), 'users/poster');
+    for (const change of [{ displayName: 'Phòng Đào tạo HCMUT' }, { displayName: deleteField() }, { photoURL: 'https://x.co/logo.png' }, { photoURL: '' }]) {
+      await assertFails(updateDoc(ref, change));
+      await assertFails(updateDoc(ref, { bio: 'x', ...change, updatedAt: serverTimestamp() }));
+    }
+    await assertSucceeds(updateDoc(ref, { bio: 'x', displayName: 'Poster', updatedAt: serverTimestamp() })); // sanity: unchanged name
+  });
+  it('listing migrated profiles returns no private field', async () => {
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'userPrivate/bob'), { email: 'bob@hcmut.edu.vn', phone: '0901', studentId: '22', bookmarks: ['job1'] }));
+    const snap = await assertSucceeds(getDocs(collection(as('alice'), 'users')));
+    expect(snap.size).toBe(3);
+    for (const d of snap.docs) for (const [field] of PRIVATE) expect(d.data()).not.toHaveProperty(field);
+  });
+  describe('legacy profile that still has the private fields', () => {
+    const LEGACY = { email: 'alice@hcmut.edu.vn', phone: '0901', studentId: '2212345', bookmarks: ['job1'] };
+    beforeEach(() => env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'users/alice'), LEGACY)));
+    it('can still be updated, also when the old values are sent again unchanged', async () => {
+      const ref = doc(as('alice'), 'users/alice');
+      await assertSucceeds(updateDoc(ref, { bio: 'x', updatedAt: serverTimestamp() }));
+      await assertSucceeds(updateDoc(ref, { bio: 'y', ...LEGACY, updatedAt: serverTimestamp() }));
+    });
+    it.each([['email', 'x@hcmut.edu.vn'], ['phone', '0999'], ['studentId', '1'], ['bookmarks', ['job1', 'job2']]])('cannot change %s there', async (field, value) => {
+      await assertFails(updateDoc(doc(as('alice'), 'users/alice'), { [field]: value }));
+      await assertFails(updateDoc(doc(as('alice'), 'users/alice'), { bio: 'x', [field]: value, updatedAt: serverTimestamp() }));
+    });
   });
   it('a user cannot create a profile for someone else or with a foreign uid', async () => {
     await assertFails(setDoc(doc(as('alice'), 'users/eve'), signIn('eve')));
@@ -210,42 +243,47 @@ describe('users', () => {
     const seedStub = (uid: string, extra: Record<string, unknown> = {}) =>
       env.withSecurityRulesDisabled((ctx) =>
         setDoc(doc(ctx.firestore(), `users/${uid}`), { uid, stub: true, ratingScore: 3, totalRatings: 2, penaltyPoints: 10, ...extra }));
-    const completion = (uid: string) => ({
-      email: `${uid}@hcmut.edu.vn`, displayName: uid, photoURL: '', faculty: '', department: '', studentId: '', phone: '', bio: '',
-      skills: [], bookmarks: [], isAnonymous: false, maxJobLimit: 2, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    const completion = () => ({
+      faculty: '', department: '', bio: '', skills: [], isAnonymous: false, maxJobLimit: 2, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
       stub: deleteField(),
     });
-    it('a stub owner completes the profile once, with their token email', async () => {
-      await seedStub('stubby');
-      await assertSucceeds(updateDoc(doc(asEmail('stubby', 'stubby@hcmut.edu.vn'), 'users/stubby'), completion('stubby')));
-      // done: the stub flag is gone, so the path is closed (and the normal allowlist forbids createdAt/email)
-      await assertFails(updateDoc(doc(asEmail('stubby', 'stubby@hcmut.edu.vn'), 'users/stubby'), { email: 'x@hcmut.edu.vn', createdAt: serverTimestamp() }));
+    it('a stub owner completes the profile once, in one batch with the private doc', async () => {
+      await seedStub('stubby', { displayName: 'Tên từ server' }); // onUserWritten may have named the stub already
+      const db = as('stubby');
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'users/stubby'), completion());
+      batch.set(doc(db, 'userPrivate/stubby'), signInPrivate('stubby'));
+      await assertSucceeds(batch.commit());
+      // done: the stub flag is gone, so the path is closed (and the normal allowlist forbids createdAt)
+      await assertFails(updateDoc(doc(asEmail('stubby', 'stubby@hcmut.edu.vn'), 'users/stubby'), { createdAt: serverTimestamp() }));
     });
     it('stub: false also counts as completed', async () => {
       await seedStub('stubby');
-      await assertSucceeds(updateDoc(doc(asEmail('stubby', 'stubby@hcmut.edu.vn'), 'users/stubby'), { ...completion('stubby'), stub: false }));
+      await assertSucceeds(updateDoc(doc(asEmail('stubby', 'stubby@hcmut.edu.vn'), 'users/stubby'), { ...completion(), stub: false }));
     });
-    it('denies a mismatched email, a foreign maxJobLimit, a client createdAt and keeping the stub flag', async () => {
+    it('denies private fields, a client-chosen name or photo, a foreign maxJobLimit, a client createdAt and keeping the stub flag', async () => {
       await seedStub('stubby');
       const ref = doc(asEmail('stubby', 'stubby@hcmut.edu.vn'), 'users/stubby');
-      await assertFails(updateDoc(ref, { ...completion('stubby'), email: 'other@hcmut.edu.vn' }));
-      await assertFails(updateDoc(ref, { ...completion('stubby'), maxJobLimit: 99 }));
-      await assertFails(updateDoc(ref, { ...completion('stubby'), createdAt: Timestamp.fromMillis(1) }));
-      await assertFails(updateDoc(ref, { ...completion('stubby'), stub: true }));
+      for (const [field, value] of [...PRIVATE, ['displayName', 'Mạo danh'], ['photoURL', '']] as [string, unknown][]) {
+        await assertFails(updateDoc(ref, { ...completion(), [field]: value }));
+      }
+      await assertFails(updateDoc(ref, { ...completion(), maxJobLimit: 99 }));
+      await assertFails(updateDoc(ref, { ...completion(), createdAt: Timestamp.fromMillis(1) }));
+      await assertFails(updateDoc(ref, { ...completion(), stub: true }));
     });
     it('denies touching server-owned fields or unknown keys on the stub path', async () => {
       await seedStub('stubby');
       const ref = doc(asEmail('stubby', 'stubby@hcmut.edu.vn'), 'users/stubby');
-      await assertFails(updateDoc(ref, { ...completion('stubby'), penaltyPoints: 0 }));
-      await assertFails(updateDoc(ref, { ...completion('stubby'), ratingScore: 5 }));
-      await assertFails(updateDoc(ref, { ...completion('stubby'), isAdmin: true }));
-      await assertFails(updateDoc(ref, { ...completion('stubby'), uid: 'bob' }));
+      await assertFails(updateDoc(ref, { ...completion(), penaltyPoints: 0 }));
+      await assertFails(updateDoc(ref, { ...completion(), ratingScore: 5 }));
+      await assertFails(updateDoc(ref, { ...completion(), isAdmin: true }));
+      await assertFails(updateDoc(ref, { ...completion(), uid: 'bob' }));
     });
     it('a non-stub profile cannot use the path, and nobody completes someone else’s stub', async () => {
       const ref = doc(asEmail('alice', 'alice@hcmut.edu.vn'), 'users/alice');
-      await assertFails(updateDoc(ref, { email: 'alice@hcmut.edu.vn', createdAt: serverTimestamp(), maxJobLimit: 2, updatedAt: serverTimestamp() }));
+      await assertFails(updateDoc(ref, { createdAt: serverTimestamp(), maxJobLimit: 2, updatedAt: serverTimestamp() }));
       await seedStub('stubby');
-      await assertFails(updateDoc(doc(asEmail('alice', 'stubby@hcmut.edu.vn'), 'users/stubby'), completion('stubby')));
+      await assertFails(updateDoc(doc(asEmail('alice', 'stubby@hcmut.edu.vn'), 'users/stubby'), completion()));
     });
   });
   it('unknown keys are denied on create and update (allowlist)', async () => {
@@ -261,15 +299,81 @@ describe('users', () => {
     await assertFails(updateDoc(doc(as('alice'), 'users/alice'), { bio: 'x', updatedAt: Timestamp.fromMillis(1) }));
     await assertSucceeds(updateDoc(doc(as('alice'), 'users/alice'), { bio: 'x', updatedAt: serverTimestamp() }));
   });
-  it('profile edit (Profile.handleSave) and bookmarks still work on a profile with server fields', async () => {
+  it('profile edit (Profile.handleSave) still works on a profile with server fields', async () => {
     await seedReputation();
     const ref = doc(as('alice'), 'users/alice');
-    await assertSucceeds(updateDoc(ref, {
-      displayName: 'Alice N', faculty: 'CSE', department: 'KHMT', studentId: '2212345', phone: '0901', bio: 'hi',
-      skills: ['react', 'figma'], updatedAt: serverTimestamp(),
-    }));
-    await assertSucceeds(updateDoc(ref, { bookmarks: arrayUnion('job1') }));
-    await assertSucceeds(updateDoc(ref, { bookmarks: arrayRemove('job1') }));
+    await assertSucceeds(updateDoc(ref, { faculty: 'CSE', department: 'KHMT', bio: 'hi', skills: ['react', 'figma'], updatedAt: serverTimestamp() }));
+  });
+});
+
+describe('userPrivate', () => {
+  const mine = (over: Record<string, unknown> = {}) => ({
+    email: 'alice@hcmut.edu.vn', phone: '0901', studentId: '2212345', bookmarks: ['job1'], updatedAt: serverTimestamp(), ...over,
+  });
+  const ref = (uid: string, id = 'alice') => doc(as(uid), `userPrivate/${id}`);
+  const seed = () => env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'userPrivate/alice'), mine()));
+
+  it('only the owner can get it, also while it does not exist yet', async () => {
+    await assertSucceeds(getDoc(ref('alice')));
+    await assertFails(getDoc(ref('bob')));
+    await seed();
+    await assertSucceeds(getDoc(ref('alice')));
+    await assertFails(getDoc(ref('bob')));
+    await assertFails(getDoc(doc(anon(), 'userPrivate/alice')));
+  });
+  it('nobody can list it, not even with a filter on the own email', async () => {
+    await seed();
+    for (const uid of ['alice', 'bob']) {
+      await assertFails(getDocs(collection(as(uid), 'userPrivate')));
+      await assertFails(getDocs(query(collection(as(uid), 'userPrivate'), where('email', '==', 'alice@hcmut.edu.vn'))));
+    }
+  });
+  it('the owner can create and update it; nobody else can', async () => {
+    await assertFails(setDoc(ref('bob'), mine({ email: 'bob@hcmut.edu.vn' })));
+    await assertSucceeds(setDoc(ref('alice'), mine()));
+    await assertSucceeds(setDoc(ref('alice'), mine({ bookmarks: ['job1', 'job2'] })));
+    await assertFails(setDoc(ref('bob'), mine({ email: 'bob@hcmut.edu.vn' })));
+    await assertFails(updateDoc(ref('bob'), { phone: '1', updatedAt: serverTimestamp() }));
+  });
+  it('nobody can delete it', async () => {
+    await seed();
+    for (const uid of ['alice', 'bob']) await assertFails(deleteDoc(ref(uid)));
+  });
+  it.each([
+    ['another email', { email: 'bob@hcmut.edu.vn' }], ['no email', { email: deleteField() }], ['a null email', { email: null }],
+    ['an unknown key', { isAdmin: true }], ['a server field', { ratingScore: 5 }],
+    ['a non-string phone', { phone: 901 }], ['a too long phone', { phone: '0'.repeat(31) }],
+    ['a non-string studentId', { studentId: 22 }], ['a too long studentId', { studentId: '2'.repeat(31) }],
+    ['bookmarks that are not a list', { bookmarks: 'job1' }], ['too many bookmarks', { bookmarks: Array.from({ length: 1001 }, (_, i) => `j${i}`) }],
+    ['a client updatedAt', { updatedAt: Timestamp.fromMillis(1) }], ['no updatedAt', { updatedAt: deleteField() }],
+  ])('denies %s on create and update', async (_label, over) => {
+    const created = Object.fromEntries(Object.entries(mine(over)).filter(([k]) => !(k in over && ['no email', 'no updatedAt'].includes(_label))));
+    await assertFails(setDoc(ref('alice'), created));
+    await seed();
+    await assertFails(updateDoc(ref('alice'), { updatedAt: serverTimestamp(), ...over }));
+    await assertSucceeds(updateDoc(ref('alice'), { phone: '0999', updatedAt: serverTimestamp() })); // sanity
+  });
+  it('accepts values at the limits', async () => {
+    await assertSucceeds(setDoc(ref('alice'), mine({ phone: '0'.repeat(30), studentId: '2'.repeat(30), bookmarks: Array.from({ length: 1000 }, (_, i) => `j${i}`) })));
+  });
+  it('savePrivateProfile: a transaction that reads both docs and writes the private one, or both', async () => {
+    const db = as('alice');
+    const save = (withPublic: boolean) =>
+      runTransaction(db, async (tx) => {
+        await tx.get(doc(db, 'userPrivate/alice')); // missing the first time
+        await tx.get(doc(db, 'users/alice'));
+        if (withPublic) tx.update(doc(db, 'users/alice'), { bio: 'hi', updatedAt: serverTimestamp() });
+        tx.set(doc(db, 'userPrivate/alice'), mine());
+      });
+    await assertSucceeds(save(false));
+    await assertSucceeds(save(true));
+  });
+  it('profile save writes both docs in one batch', async () => {
+    const db = as('alice');
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users/alice'), { faculty: 'CSE', department: 'KHMT', bio: 'hi', skills: ['react'], updatedAt: serverTimestamp() });
+    batch.set(doc(db, 'userPrivate/alice'), mine());
+    await assertSucceeds(batch.commit());
   });
 });
 
@@ -989,10 +1093,14 @@ describe('jobs', () => {
 });
 
 describe('applications', () => {
+  // applicantName / applicantPhoto must equal users/{uid}
+  const NAMES: Record<string, string> = { alice: 'Alice', bob: 'Bob', poster: 'Poster', carol: 'Carol', dave: 'Dave', erin: 'Erin' };
+  const setProfile = (uid: string, data: Record<string, unknown>) =>
+    env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), `users/${uid}`), { uid, ...data }));
   const body = (over: Record<string, unknown> = {}) => ({
     jobId: 'job1',
     applicantId: 'alice',
-    applicantName: 'Alice',
+    applicantName: NAMES[String(over.applicantId ?? 'alice')],
     applicantPhoto: '',
     message: 'Em muốn làm',
     status: 'pending',
@@ -1004,6 +1112,7 @@ describe('applications', () => {
   beforeEach(async () => {
     await env.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
+      for (const uid of ['carol', 'dave', 'erin']) await setDoc(doc(db, `users/${uid}`), { uid, displayName: NAMES[uid] });
       await setDoc(doc(db, 'jobs/done'), { title: 'Xong', postedBy: 'poster', applicants: [], status: 'completed' });
       await setDoc(doc(db, 'applications/job1_alice'), { jobId: 'job1', applicantId: 'alice', status: 'pending' });
       await setDoc(doc(db, 'applications/job1_bob'), { jobId: 'job1', applicantId: 'bob', status: 'rejected' });
@@ -1038,7 +1147,7 @@ describe('applications', () => {
     await assertFails(setDoc(ref('carol', 'done_carol'), body({ applicantId: 'carol', jobId: 'done' })));
   });
   it('the poster cannot apply to their own job', async () => {
-    await assertFails(setDoc(ref('poster', 'job1_poster'), body({ applicantId: 'poster' })));
+    await assertFails(setDoc(ref('poster', 'job1_poster'), body({ applicantId: 'poster', applicantPhoto: 'https://x.co/poster.png' })));
   });
   it('create with an extra key is denied', async () => {
     await assertFails(setDoc(ref('carol', 'job1_carol'), body({ applicantId: 'carol', isAdmin: true })));
@@ -1047,21 +1156,41 @@ describe('applications', () => {
     await assertSucceeds(setDoc(ref('carol', 'job1_carol'), body({ applicantId: 'carol', message: 'a'.repeat(1000) })));
     await assertFails(setDoc(ref('dave', 'job1_dave'), body({ applicantId: 'dave', message: 'a'.repeat(1001) })));
   });
+  // the profile holds the same value each time, so only the type or length check can deny
   it('create with an applicantName over 100 chars or a non-string is denied', async () => {
-    await assertSucceeds(setDoc(ref('carol', 'job1_carol'), body({ applicantId: 'carol', applicantName: 'a'.repeat(100) })));
-    await assertFails(setDoc(ref('dave', 'job1_dave'), body({ applicantId: 'dave', applicantName: 'a'.repeat(101) })));
-    await assertFails(setDoc(ref('dave', 'job1_dave'), body({ applicantId: 'dave', applicantName: 5 })));
+    for (const [applicantName, ok] of [['a'.repeat(100), true], ['a'.repeat(101), false], [5, false]] as const) {
+      await env.withSecurityRulesDisabled((ctx) => deleteDoc(doc(ctx.firestore(), 'applications/job1_carol')));
+      await setProfile('carol', { displayName: applicantName });
+      const write = setDoc(ref('carol', 'job1_carol'), body({ applicantId: 'carol', applicantName }));
+      await (ok ? assertSucceeds(write) : assertFails(write));
+    }
   });
-  it('create with an applicantPhoto over 2048 chars or a non-string is denied', async () => {
-    await assertSucceeds(setDoc(ref('carol', 'job1_carol'), body({ applicantId: 'carol', applicantPhoto: 'https://x.co/' + 'a'.repeat(2035) })));
-    await assertFails(setDoc(ref('dave', 'job1_dave'), body({ applicantId: 'dave', applicantPhoto: 'https://x.co/' + 'a'.repeat(2036) })));
-    await assertFails(setDoc(ref('dave', 'job1_dave'), body({ applicantId: 'dave', applicantPhoto: 5 })));
+  it('applicantPhoto must be empty or an https url of at most 2048 chars', async () => {
+    for (const [applicantPhoto, ok] of [
+      ['', true], ['https://x.co/a.png', true], ['https://x.co/' + 'a'.repeat(2035), true],
+      ['https://x.co/' + 'a'.repeat(2036), false], [5, false], ['javascript:alert(1)', false], ['http://x.co/a.png', false],
+    ] as const) {
+      await env.withSecurityRulesDisabled((ctx) => deleteDoc(doc(ctx.firestore(), 'applications/job1_carol')));
+      await setProfile('carol', { displayName: 'Carol', photoURL: applicantPhoto });
+      const write = setDoc(ref('carol', 'job1_carol'), body({ applicantId: 'carol', applicantPhoto }));
+      await (ok ? assertSucceeds(write) : assertFails(write));
+    }
   });
-  it('applicantPhoto must be empty or an https url', async () => {
-    await assertSucceeds(setDoc(ref('carol', 'job1_carol'), body({ applicantId: 'carol', applicantPhoto: '' })));
-    await assertSucceeds(setDoc(ref('dave', 'job1_dave'), body({ applicantId: 'dave', applicantPhoto: 'https://x.co/a.png' })));
-    await assertFails(setDoc(ref('erin', 'job1_erin'), body({ applicantId: 'erin', applicantPhoto: 'javascript:alert(1)' })));
-    await assertFails(setDoc(ref('erin', 'job1_erin'), body({ applicantId: 'erin', applicantPhoto: 'http://x.co/a.png' })));
+  it.each([
+    ['another name', { applicantName: 'Phòng Đào tạo HCMUT' }],
+    ['an empty name', { applicantName: '' }],
+    ['another photo', { applicantPhoto: 'https://x.co/logo.png' }],
+    ['no photo while the profile has one', { applicantPhoto: '' }],
+  ])('create: denies %s than the profile has', async (_label, over) => {
+    await setProfile('carol', { displayName: 'Carol', photoURL: 'https://x.co/carol.png' });
+    const own = body({ applicantId: 'carol', applicantPhoto: 'https://x.co/carol.png' });
+    await assertFails(setDoc(ref('carol', 'job1_carol'), { ...own, ...over }));
+    await assertSucceeds(setDoc(ref('carol', 'job1_carol'), own)); // sanity
+  });
+  it('a stub without a name or photo can apply with empty strings, not with a made-up name', async () => {
+    await setProfile('carol', { stub: true });
+    await assertFails(setDoc(ref('carol', 'job1_carol'), body({ applicantId: 'carol', applicantName: 'Carol' })));
+    await assertSucceeds(setDoc(ref('carol', 'job1_carol'), body({ applicantId: 'carol', applicantName: '' })));
   });
   it('a user can get their own missing application id but not another users', async () => {
     await assertSucceeds(getDoc(ref('carol', 'job1_carol')));
@@ -1073,6 +1202,16 @@ describe('applications', () => {
     const batch = writeBatch(db);
     batch.set(doc(db, 'applications/job1_dave'), body({ applicantId: 'dave' }));
     batch.update(doc(db, 'jobs/job1'), { applicants: ['carol', 'dave'], updatedAt: serverTimestamp() });
+    await assertSucceeds(batch.commit());
+  });
+  it('apply batch stays within the rules limits on a full-size job and application', async () => {
+    const applicants = Array.from({ length: 200 }, (_, i) => `applicant${i}`);
+    await setProfile('dave', { displayName: 'D'.repeat(100), photoURL: 'https://x.co/' + 'a'.repeat(2035) });
+    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'jobs/job1'), { applicants }));
+    const db = as('dave');
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'applications/job1_dave'), body({ applicantId: 'dave', applicantName: 'D'.repeat(100), applicantPhoto: 'https://x.co/' + 'a'.repeat(2035), message: 'm'.repeat(1000) }));
+    batch.update(doc(db, 'jobs/job1'), { applicants: arrayUnion('dave'), updatedAt: serverTimestamp() });
     await assertSucceeds(batch.commit());
   });
   it('apply batch on a completed job is denied entirely', async () => {

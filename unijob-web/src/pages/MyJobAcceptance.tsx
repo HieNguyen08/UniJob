@@ -13,7 +13,7 @@ import { getUserById } from '@/services/user.service';
 import type { Job, JobCompletion } from '@/types';
 import { formatDeadline } from '@/lib/deadline';
 import { acceptanceState } from '@/lib/workStatus';
-import type { User } from '@/types/user';
+import type { PublicUser } from '@/types/user';
 import toast from 'react-hot-toast';
 import './my-job-acceptance.css';
 
@@ -24,7 +24,7 @@ export default function MyJobAcceptance() {
 
   const [job, setJob] = useState<Job | null>(null);
   const [completion, setCompletion] = useState<JobCompletion | null>(null);
-  const [worker, setWorker] = useState<User | null>(null);
+  const [worker, setWorker] = useState<PublicUser | null>(null);
   const [loading, setLoading] = useState(!!jobId);
   const [confirming, setConfirming] = useState(false);
 

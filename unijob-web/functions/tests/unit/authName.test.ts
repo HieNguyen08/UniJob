@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { makeAuthNameOf } from '../../src/lib/authName.js';
+import { makeAuthIdentityOf, makeAuthNameOf } from '../../src/lib/authName.js';
 
 const authWith = (getUser: (uid: string) => Promise<unknown>) => ({ getUser }) as never;
 const nameOf = (record: Record<string, unknown>) => makeAuthNameOf(authWith(async () => record))('u1');
@@ -41,5 +41,17 @@ describe('makeAuthNameOf', () => {
     const notFound = Object.assign(new Error('no user'), { code: 'auth/user-not-found' });
     await expect(makeAuthNameOf(authWith(async () => Promise.reject(notFound)))('ghost')).resolves.toBe('');
     await expect(makeAuthNameOf(authWith(async () => Promise.reject(new Error('unavailable'))))('u1')).resolves.toBe('');
+  });
+});
+
+describe('makeAuthIdentityOf', () => {
+  it('reads the Google name and photo', async () => {
+    const record = { ...hcmut, providerData: [{ ...google('Nguyễn Văn An'), photoURL: 'https://x.co/an.png' }] };
+    await expect(makeAuthIdentityOf(authWith(async () => record))('u1')).resolves.toEqual({ displayName: 'Nguyễn Văn An', photoURL: 'https://x.co/an.png' });
+  });
+  it('is null for a uid without an Auth account but rethrows other failures, so the trigger retries', async () => {
+    const notFound = Object.assign(new Error('no user'), { code: 'auth/user-not-found' });
+    await expect(makeAuthIdentityOf(authWith(async () => Promise.reject(notFound)))('ghost')).resolves.toBeNull();
+    await expect(makeAuthIdentityOf(authWith(async () => Promise.reject(new Error('unavailable'))))('u1')).rejects.toThrow('unavailable');
   });
 });

@@ -2,7 +2,7 @@
  * UniJob — Firestore Seed Script (Enhanced v3)
  * Run: node scripts/seed.mjs
  *
- * Seeds: users (25), jobs (80), applications (40+), ratings (24+),
+ * Seeds: users + userPrivate (25), jobs (80), applications (40+), ratings (24+),
  *        jobCompletions (10), workHistory (10)
  */
 
@@ -2819,7 +2819,12 @@ async function seedUsers() {
   console.log('\n--- Seeding users...');
   for (const user of USERS) {
     const now = Timestamp.now();
-    await db.collection('users').doc(user.uid).set({ ...user, createdAt: now, updatedAt: now });
+    // email, phone and studentId are private: userPrivate/{uid} is readable by its owner only
+    const { email, phone, studentId, ...publicProfile } = user;
+    const batch = db.batch();
+    batch.set(db.collection('users').doc(user.uid), { ...publicProfile, createdAt: now, updatedAt: now });
+    batch.set(db.collection('userPrivate').doc(user.uid), { email, phone, studentId, bookmarks: [], updatedAt: now });
+    await batch.commit();
     console.log(`  + ${user.displayName} (${user.uid})`);
   }
 }

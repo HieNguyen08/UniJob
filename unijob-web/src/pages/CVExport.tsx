@@ -8,7 +8,7 @@ import { categoryLabel, ratingsFromHirers, totalHoursLabel } from '@/lib/cv';
 import { averageRating } from '@/lib/profile';
 import type { Rating } from '@/types/rating';
 import type { User } from '@/types/user';
-import { getUserById } from '@/services/user.service';
+import { getCurrentUserProfile } from '@/services/auth.service';
 import { FileDown, Star, Briefcase, Clock, CheckCircle2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -34,7 +34,7 @@ export default function CVExport() {
     async function fetchData() {
       try {
         const [userData, myCompleted, userRatings] = await Promise.all([
-          getUserById(userProfile!.uid),
+          getCurrentUserProfile(userProfile!.uid),
           getCompletedWork(userProfile!.uid),
           getRatingsByUser(userProfile!.uid),
         ]);

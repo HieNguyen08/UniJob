@@ -5,7 +5,7 @@ import Avatar from '@/components/Avatar';
 import { getJobById, acceptApplication, applicationsErrorMessage, updateApplicationStatus, subscribeToJobApplications } from '@/services/job.service';
 import { getUserById } from '@/services/user.service';
 import type { Application, Job } from '@/types';
-import type { User } from '@/types/user';
+import type { PublicUser } from '@/types/user';
 import toast from 'react-hot-toast';
 import './my-job-candidates.css';
 
@@ -22,7 +22,7 @@ function MyJobCandidatesInner() {
 
   const [job, setJob] = useState<Job | null>(null);
   const [applications, setApplications] = useState<Application[]>([]);
-  const [userProfiles, setUserProfiles] = useState<Record<string, User>>({});
+  const [userProfiles, setUserProfiles] = useState<Record<string, PublicUser>>({});
   const [loading, setLoading] = useState(!!jobId);
   const [applicationsLoaded, setApplicationsLoaded] = useState(!jobId);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -181,9 +181,9 @@ function MyJobCandidatesInner() {
                 <article key={app.id} className="candidate-card">
                   <div className="candidate-left">
                     <div className="candidate-avatar-wrap">
-                      <Avatar src={profile?.photoURL} name={app.applicantName} size="md" className="candidate-avatar" />
+                      <Avatar src={profile?.photoURL} name={app.applicantName || profile?.displayName} size="md" className="candidate-avatar" />
                     </div>
-                    <h3 className="candidate-name">{app.applicantName}</h3>
+                    <h3 className="candidate-name">{app.applicantName || profile?.displayName || 'Sinh viên'}</h3>
                     <p className="candidate-faculty">{profile?.faculty || 'Chưa cập nhật'}</p>
                     <div className="candidate-rating">
                       <Star className="h-4 w-4 fill-amber-400 text-amber-400" />

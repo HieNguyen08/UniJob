@@ -11,3 +11,4 @@ export { cancelJob } from './callables/cancelJob.js';
 export { onJobCounters } from './triggers/counters.js';
 export { onRatingCreated } from './triggers/ratings.js';
 export { onJobDeleted } from './triggers/attachments.js';
+export { onUserWritten } from './triggers/users.js';

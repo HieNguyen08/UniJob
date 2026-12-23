@@ -35,9 +35,9 @@ describe('no client code writes reputation, counters or cancels', () => {
     expect(text).not.toMatch(/\b(workerCancelJob|posterCancelJob|incrementActiveJobs|decrementActiveJobs)\b/);
     expect(text).not.toMatch(STATUS_WRITE);
   });
-  it('only auth, bookmark and user services touch the users collection', () => {
+  it('only auth, privateProfile and user services touch the users collection', () => {
     expect(files.filter((f) => /['"`]users[/'"`]/.test(readFileSync(f, 'utf8'))).map(rel).sort())
-      .toEqual(['services/auth.service.ts', 'services/bookmark.service.ts', 'services/user.service.ts']);
+      .toEqual(['services/auth.service.ts', 'services/privateProfile.service.ts', 'services/user.service.ts']);
   });
   it('the first sign-in sets server-owned fields only to their defaults', () => {
     const text = readFileSync(join(SRC, 'services', 'auth.service.ts'), 'utf8');
@@ -48,6 +48,7 @@ describe('no client code writes reputation, counters or cancels', () => {
   });
   it('bookmark.service writes only bookmarks; user.service takes ProfileEditInput and never increments', () => {
     const bookmark = readFileSync(join(SRC, 'services', 'bookmark.service.ts'), 'utf8');
+    expect(bookmark).not.toMatch(/firebase\/firestore/); // only through savePrivateProfile
     expect(bookmark).not.toMatch(new RegExp(String.raw`\b(${Object.keys(DEFAULTS).join('|')})\b`));
     const user = readFileSync(join(SRC, 'services', 'user.service.ts'), 'utf8');
     expect(user).toMatch(/updateUserProfile\(userId: string, data: ProfileEditInput\)/);

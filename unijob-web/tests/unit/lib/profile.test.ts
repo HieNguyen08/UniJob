@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { averageRating, displayNameError, isVerifiedStudent, jobStatusLabel, profileJobs } from '@/lib/profile';
-import type { Job } from '@/types';
+import { averageRating, jobStatusLabel, profileEdit, profileForm, profileJobs } from '@/lib/profile';
+import type { Job, User } from '@/types';
 
 describe('averageRating', () => {
   it('is the rating average without cancel penalties', () => {
@@ -12,19 +12,24 @@ describe('averageRating', () => {
   });
 });
 
-describe('isVerifiedStudent', () => {
-  it('needs a school email', () => {
-    expect(isVerifiedStudent('a@hcmut.edu.vn')).toBe(true);
-    expect(isVerifiedStudent('a@gmail.com')).toBe(false);
-    expect(isVerifiedStudent(undefined)).toBe(false);
+describe('profileEdit', () => {
+  const user = { faculty: 'CSE', department: '', bio: '', skills: ['React'], phone: '0901', studentId: '22' } as unknown as User;
+  it('sends phone and student id only when the user changed them', () => {
+    const form = { ...profileForm(user), bio: 'hi', skills: ' React, , Figma ' };
+    expect(profileEdit(form, user)).toEqual({ data: { faculty: 'CSE', department: '', bio: 'hi', skills: ['React', 'Figma'] } });
+    expect(profileEdit({ ...form, phone: '' }, user)).toMatchObject({ data: { phone: '' } });
+    expect(profileEdit({ ...form, studentId: '23' }, user)).toMatchObject({ data: { studentId: '23' } });
   });
-});
-
-describe('displayNameError', () => {
-  it('rejects a blank name and one the application rules would refuse', () => {
-    expect(displayNameError('   ')).toMatch(/không được để trống/);
-    expect(displayNameError('a'.repeat(101))).toMatch(/100/);
-    expect(displayNameError('Nguyễn Văn A')).toBeNull();
+  it.each([['phone', '0'.repeat(31)], ['phone', 901234567], ['studentId', '2'.repeat(31)], ['studentId', 2212345]])(
+    'an unusable legacy %s does not block saving the bio', (field, value) => {
+      const legacy = { ...user, [field]: value } as unknown as User;
+      const edit = profileEdit({ ...profileForm(legacy), bio: 'hi' }, legacy);
+      expect(edit).toMatchObject({ data: { bio: 'hi' } });
+      expect(edit).not.toHaveProperty(['data', field]);
+    });
+  it('names the field that is too long', () => {
+    expect(profileEdit({ ...profileForm(user), phone: '0'.repeat(31) }, user)).toEqual({ error: 'Số điện thoại tối đa 30 ký tự' });
+    expect(profileEdit({ ...profileForm(user), studentId: '2'.repeat(31) }, user)).toEqual({ error: 'MSSV tối đa 30 ký tự' });
   });
 });
 

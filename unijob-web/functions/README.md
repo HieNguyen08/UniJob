@@ -9,7 +9,7 @@ Cloud Functions for Firebase v2 (TypeScript, Node 22, region `asia-southeast1`).
 - `src/triggers/`, `src/scheduled/`, `src/callables/`: thin v2 wrappers that bind a handler to an event and pass the Admin `db`.
 - `tests/unit/`: Vitest, no emulator (`npm test`).
 - `tests/emulator/`: Vitest against the Firestore and Auth emulators. Run from `unijob-web/` with `npm run test:functions` (needs Java ≥ 11). Project is always `demo-unijob`.
-- Notification sender names come only from a verified `@hcmut.edu.vn` account: its Google provider name (when the provider email is the same HCMUT address), else the email's local part (`authNameOf`, `src/lib/authName.ts`). Never from client-writable names: `applicantName`, `postedByName`, `users/{uid}.displayName` or the top-level Auth `displayName` (`updateProfile`).
+- Notification sender names come only from a verified `@hcmut.edu.vn` account: its Google provider name (when the provider email is the same HCMUT address), else the email's local part without a `+tag` (`authNameOf`, `src/lib/authName.ts`). Never from names stored in Firestore (older docs may hold forged ones: `applicantName`, `postedByName`, `users/{uid}.displayName`) or the top-level Auth `displayName` (`updateProfile`).
 
 Install: `npm ci` here as well as in `unijob-web/`.
 
@@ -72,6 +72,16 @@ Denied with `failed-precondition`: after the worker reported completion (a trust
 
 `scripts/recompute-reputation.mjs` (in `unijob-web/`) backfills every profile's reputation fields and the `jobCounters` markers (markers already equal to the job's state are skipped; it prints how many ratings it excluded). Run it in a quiet window (nobody rating, assigning or completing jobs), review the dry-run, `--apply`, then run the dry-run again: it must plan nothing.
 
+## Profile name and photo
+
+| Function | Event | Effect |
+|---|---|---|
+| `onUserWritten` (retried) | `users/{userId}` written | sets `displayName` and `photoURL` from the Auth record when the profile is new, a stub was just completed, or the name is empty |
+
+Same trust rule as notification names (`identityFromUserRecord`, `src/lib/authIdentity.ts`): the Google provider entry with the account's own verified HCMUT email, else the email's local part (without a `+tag`) and no photo. Clients cannot write either field. The trigger compares with the stored doc and writes only what differs; its own write matches none of the three conditions, so it does not loop. A uid without a verified HCMUT account is skipped; any other Auth failure throws and is retried. Until it has run (seconds after the first sign-in) a non-anonymous job is refused with a message to retry, and an application carries an empty name.
+
+`scripts/migrate-private-profiles.mjs` (in `unijob-web/`) applies the same rule to existing profiles and moves `email`, `phone`, `studentId` and `bookmarks` to `userPrivate/{uid}`. Dry-run by default.
+
 ## Job attachments
 
 | Function | Event | Effect |
@@ -91,3 +101,4 @@ The prefix ends with `/`, so job `a` never matches job `ab`, and an unusable job
 - Slice 5 order, one window: `--only functions` (5a) FIRST, then `--only hosting,firestore:rules` from the 5b branch together. Deploying the 5b rules before these functions breaks completion for everyone.
 - Before the slice 5 functions deploy, list and delete every `jobCompletions` and `workHistory` doc with `source == 'server'` (clients could forge them under the old rules; the server has never written either collection before slice 5).
 - Slice 6 order, one window: `--only functions` (6a) FIRST, then `--only hosting,firestore:rules` from the 6b branch, then `cd unijob-web && node scripts/recompute-reputation.mjs` (dry-run, review the output), then `--apply`. Deploying the 6b rules before these functions breaks cancellation for everyone.
+- Private profiles order, one window: `--only functions` FIRST (`onUserWritten`), then `--only hosting,firestore:rules` together, then `node scripts/migrate-private-profiles.mjs` (dry-run, review, `--apply`, dry-run again). See `docs/backlog/security-holes.md`.

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useAuthStore } from '@/store/authStore';
 import { getJobById, applyForJob, getJobsByUser, hasAppliedToJob, ALREADY_APPLIED_MESSAGE } from '@/services/job.service';
@@ -6,8 +6,9 @@ import { getPaymentForJob } from '@/services/payment.service';
 import Avatar from '@/components/Avatar';
 import JobRating from '@/components/job/JobRating';
 import { getUserById } from '@/services/user.service';
+import { bookmarkSession } from '@/lib/bookmarkSession';
 import { toggleBookmark, getBookmarkedJobIds } from '@/services/bookmark.service';
-import type { Job, User, Payment } from '@/types';
+import type { Job, PublicUser, Payment } from '@/types';
 import { JOB_CATEGORIES, PAYMENT_TYPES } from '@/lib/constants';
 import { formatCurrency } from '@/lib/utils';
 import { formatDeadline } from '@/lib/deadline';
@@ -39,7 +40,7 @@ export default function JobDetail() {
   const navigate = useNavigate();
   const { isAuthenticated, userProfile } = useAuthStore();
   const [job, setJob] = useState<Job | null>(null);
-  const [poster, setPoster] = useState<User | null>(null);
+  const [poster, setPoster] = useState<PublicUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [applyMessage, setApplyMessage] = useState('');
@@ -90,19 +91,25 @@ export default function JobDetail() {
       .catch(() => {});
   }, [paymentJobId, paymentPayee, userProfile?.uid, job?.postedBy]);
 
+  const bookmark = useRef<ReturnType<typeof bookmarkSession> | null>(null);
   useEffect(() => {
     if (!userProfile?.uid || !id) return;
-    getBookmarkedJobIds(userProfile.uid)
-      .then((ids) => setIsBookmarked(ids.includes(id)))
+    const session = bookmarkSession(setIsBookmarked);
+    bookmark.current = session;
+    session
+      .load(getBookmarkedJobIds(userProfile.uid).then((ids) => ids.includes(id)))
       .catch((err) => console.warn('[bookmark] Không đọc được danh sách đã lưu:', err));
+    return () => {
+      session.close();
+      bookmark.current = null;
+    };
   }, [userProfile?.uid, id]);
 
   const handleBookmark = async () => {
-    if (!isAuthenticated || !userProfile) { toast.error('Vui lòng đăng nhập'); return; }
+    if (!isAuthenticated || !userProfile || !bookmark.current) { toast.error('Vui lòng đăng nhập'); return; }
     setBookmarkLoading(true);
     try {
-      const newState = await toggleBookmark(userProfile.uid, id!);
-      setIsBookmarked(newState);
+      const newState = await bookmark.current.toggle(toggleBookmark(userProfile.uid, id!));
       toast.success(newState ? 'Đã lưu công việc!' : 'Đã bỏ lưu');
     } catch {
       toast.error('Không thể lưu, thử lại');
@@ -139,7 +146,7 @@ export default function JobDetail() {
     if (hasApplied) { toast.error('Bạn đã ứng tuyển công việc này rồi!'); return; }
     setApplying(true);
     try {
-      await applyForJob(id!, userProfile.uid, userProfile.displayName, userProfile.photoURL || '', applyMessage);
+      await applyForJob(id!, userProfile.uid, applyMessage);
       setJob((prev) =>
         prev ? { ...prev, applicants: [...(prev.applicants || []), userProfile.uid] } : prev
       );

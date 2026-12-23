@@ -90,13 +90,17 @@ describe('createJob', () => {
 describe('applyForJob', () => {
   beforeEach(() => {
     vi.mocked(getDoc).mockImplementation((async (ref: { _path: string }) =>
-      ref._path === 'applications/j1_u1' ? snap(false) : snap(true, { postedBy: 'p', title: 'T' })) as never);
+      ref._path === 'applications/j1_u1' ? snap(false) : snap(true, { displayName: 'Tên mới', photoURL: 'new.png' })) as never);
   });
 
   it('batches the application set and the applicants arrayUnion, then commits', async () => {
-    const id = await applyForJob('j1', 'u1', 'Name', 'photo', 'msg');
+    const id = await applyForJob('j1', 'u1', 'msg');
     expect(id).toBe('j1_u1');
-    expect(callFor(batchOps.set, 'applications/j1_u1')).toBeTruthy();
+    // the name and photo stored in the profile now (the rules compare with it)
+    expect(callFor(batchOps.set, 'applications/j1_u1')?.[1]).toEqual({
+      jobId: 'j1', applicantId: 'u1', applicantName: 'Tên mới', applicantPhoto: 'new.png', message: 'msg', status: 'pending',
+      createdAt: 'SERVER_TS', updatedAt: 'SERVER_TS',
+    });
     expect(callFor(batchOps.update, 'jobs/j1')?.[1]).toEqual({
       applicants: { _union: ['u1'] },
       updatedAt: 'SERVER_TS',
@@ -105,19 +109,75 @@ describe('applyForJob', () => {
     expect(setDoc).not.toHaveBeenCalled();
     expect(updateDoc).not.toHaveBeenCalled();
     expect(addDoc).not.toHaveBeenCalled(); // no client notification (server trigger sends new_application)
-    expect(getDoc).toHaveBeenCalledTimes(1); // only the already-applied check, no job read for a notification
+    // the already-applied check and the own profile; no job read for a notification
+    expect(vi.mocked(getDoc).mock.calls.map((c) => (c[0] as unknown as { _path: string })._path)).toEqual(['applications/j1_u1', 'users/u1']);
+  });
+
+  it('a profile without a name or photo can still apply (empty strings, as the rules expect)', async () => {
+    vi.mocked(getDoc).mockImplementation((async (ref: { _path: string }) => snap(ref._path === 'users/u1', { uid: 'u1' })) as never);
+    await applyForJob('j1', 'u1', 'msg');
+    expect(callFor(batchOps.set, 'applications/j1_u1')?.[1]).toMatchObject({ applicantName: '', applicantPhoto: '' });
   });
 
   it('throws and writes nothing when the application already exists', async () => {
     vi.mocked(getDoc).mockResolvedValue(snap(true) as never);
-    await expect(applyForJob('j1', 'u1', 'N', '', 'm')).rejects.toThrow('Bạn đã ứng tuyển công việc này rồi');
+    await expect(applyForJob('j1', 'u1', 'm')).rejects.toThrow('Bạn đã ứng tuyển công việc này rồi');
     expect(batchOps.set).not.toHaveBeenCalled();
     expect(batchOps.commit).not.toHaveBeenCalled();
   });
 
   it('surfaces a commit failure', async () => {
     batchOps.commit.mockRejectedValue(new Error('denied'));
-    await expect(applyForJob('j1', 'u1', 'N', '', 'm')).rejects.toThrow('denied');
+    await expect(applyForJob('j1', 'u1', 'm')).rejects.toThrow('denied');
+    expect(batchOps.commit).toHaveBeenCalledTimes(1);
+  });
+
+  describe('when the commit is denied', () => {
+    const denied = () => Object.assign(new Error('denied'), { code: 'permission-denied' });
+    /** The profile returned by each successive read; the last one repeats. */
+    const profiles = (...reads: Record<string, unknown>[]) => {
+      let n = 0;
+      vi.mocked(getDoc).mockImplementation((async (ref: { _path: string }) =>
+        ref._path === 'users/u1' ? snap(true, reads[Math.min(n++, reads.length - 1)]) : snap(false)) as never);
+    };
+    it.each([['name', { displayName: 'An' }], ['photo', { photoURL: 'https://x.co/a.png' }]])('retries once with a profile %s written meanwhile', async (_label, now) => {
+      profiles({}, now);
+      batchOps.commit.mockRejectedValueOnce(denied());
+      await expect(applyForJob('j1', 'u1', 'm')).resolves.toBe('j1_u1');
+      expect(batchOps.commit).toHaveBeenCalledTimes(2);
+      expect(batchOps.set.mock.calls.map((c) => [c[1].applicantName, c[1].applicantPhoto])).toEqual([
+        ['', ''], ['displayName' in now ? 'An' : '', 'photoURL' in now ? 'https://x.co/a.png' : ''],
+      ]);
+    });
+    it('does not retry when the profile is unchanged', async () => {
+      profiles({ displayName: 'An' });
+      const error = denied();
+      batchOps.commit.mockRejectedValue(error);
+      await expect(applyForJob('j1', 'u1', 'm')).rejects.toBe(error);
+      expect(batchOps.commit).toHaveBeenCalledTimes(1);
+    });
+    it('retries only once', async () => {
+      profiles({}, { displayName: 'A' }, { displayName: 'B' });
+      batchOps.commit.mockRejectedValue(denied());
+      await expect(applyForJob('j1', 'u1', 'm')).rejects.toThrow('denied');
+      expect(batchOps.commit).toHaveBeenCalledTimes(2);
+    });
+    it('does not re-read the profile for another failure', async () => {
+      profiles({}, { displayName: 'An' });
+      batchOps.commit.mockRejectedValue(Object.assign(new Error('offline'), { code: 'unavailable' }));
+      await expect(applyForJob('j1', 'u1', 'm')).rejects.toThrow('offline');
+      expect(batchOps.commit).toHaveBeenCalledTimes(1);
+    });
+    it('reports the denial when the second profile read fails', async () => {
+      let n = 0;
+      vi.mocked(getDoc).mockImplementation((async (ref: { _path: string }) => {
+        if (ref._path !== 'users/u1') return snap(false);
+        if (n++ > 0) throw new Error('offline');
+        return snap(true, {});
+      }) as never);
+      batchOps.commit.mockRejectedValue(denied());
+      await expect(applyForJob('j1', 'u1', 'm')).rejects.toThrow('denied');
+    });
   });
 });
 

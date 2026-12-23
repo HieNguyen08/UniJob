@@ -4,9 +4,10 @@ import {
   onAuthStateChanged,
   type User as FirebaseUser,
 } from 'firebase/auth';
-import { doc, getDoc, setDoc, updateDoc, deleteField, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, writeBatch, deleteField, serverTimestamp } from 'firebase/firestore';
 import { auth, googleProvider, db } from '@/lib/firebase';
 import { NOT_MEMBER_ERROR } from '@/lib/loginError';
+import { mergeOwnProfile } from '@/lib/privateProfile';
 import { isValidSchoolEmail } from '@/lib/utils';
 import type { User } from '@/types';
 
@@ -34,56 +35,39 @@ export async function signInWithGoogle(): Promise<FirebaseUser> {
   const user = result.user;
   await requireHcmutMember(user);
 
-  // Check if user profile exists, if not create one
+  // First sign-in: create the profile, or complete the stub (uid + server fields) the server created before it.
+  // No name or photo here: the server sets them from the Google account (onUserWritten), the rules refuse them.
   const userRef = doc(db, 'users', user.uid);
   const userSnap = await getDoc(userRef);
+  if (userSnap.exists() && userSnap.data().stub !== true) return user;
 
-  if (!userSnap.exists()) {
-    const newUser: Omit<User, 'createdAt' | 'updatedAt'> = {
+  const profile = {
+    faculty: '',
+    department: '',
+    bio: '',
+    skills: [],
+    isAnonymous: false,
+    maxJobLimit: 2, // Default for new users
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  const batch = writeBatch(db);
+  if (userSnap.exists()) {
+    batch.update(userRef, { ...profile, stub: deleteField() });
+  } else {
+    batch.set(userRef, {
+      ...profile,
       uid: user.uid,
-      email: user.email || '',
-      displayName: user.displayName || '',
-      photoURL: user.photoURL || '',
-      faculty: '',
-      department: '',
-      studentId: '',
-      phone: '',
-      bio: '',
-      skills: [],
-      bookmarks: [],
       ratingScore: 0,
       totalRatings: 0,
       activeJobCount: 0,
-      maxJobLimit: 2, // Default for new users
-      isAnonymous: false,
-    };
-
-    await setDoc(userRef, {
-      ...newUser,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } else if (userSnap.data()?.stub === true) {
-    // The server created a stub (uid + server fields) before the first sign-in: complete it once with
-    // profile fields only; the rules allow exactly this and never let the client touch server-owned fields.
-    await updateDoc(userRef, {
-      email: user.email || '',
-      displayName: user.displayName || '',
-      photoURL: user.photoURL || '',
-      faculty: '',
-      department: '',
-      studentId: '',
-      phone: '',
-      bio: '',
-      skills: [],
-      bookmarks: [],
-      isAnonymous: false,
-      maxJobLimit: 2,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-      stub: deleteField(),
     });
   }
+  const privateRef = doc(db, 'userPrivate', user.uid);
+  if (!(await getDoc(privateRef)).exists()) {
+    batch.set(privateRef, { email: user.email, phone: '', studentId: '', bookmarks: [], updatedAt: serverTimestamp() });
+  }
+  await batch.commit();
 
   return user;
 }
@@ -103,13 +87,15 @@ export function onAuthChanged(callback: (user: FirebaseUser | null) => void) {
 }
 
 /**
- * Get current user profile from Firestore
+ * The signed-in user's own profile: public doc merged with the private one. A read failure is thrown, never shown as
+ * empty fields (saving the profile form would then erase them).
  */
 export async function getCurrentUserProfile(uid: string): Promise<User | null> {
-  const userRef = doc(db, 'users', uid);
-  const userSnap = await getDoc(userRef);
-  if (userSnap.exists()) {
-    return { uid: userSnap.id, ...userSnap.data() } as User;
-  }
-  return null;
+  // One after the other, users first: the migration moves the values from users to userPrivate, so reading both at
+  // once could miss them in both.
+  const userSnap = await getDoc(doc(db, 'users', uid));
+  if (!userSnap.exists()) return null;
+  const privateSnap = await getDoc(doc(db, 'userPrivate', uid));
+  const account = auth.currentUser?.uid === uid ? auth.currentUser : null;
+  return mergeOwnProfile(uid, userSnap.data(), privateSnap.data(), account);
 }

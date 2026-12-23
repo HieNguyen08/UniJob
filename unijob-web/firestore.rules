@@ -15,7 +15,8 @@ service cloud.firestore {
       return isAuth() && request.auth.uid == userId;
     }
 
-    // USERS: ai đăng nhập cũng đọc; chủ tài khoản sửa hồ sơ. Uy tín, điểm phạt, bộ đếm job (và xp/level/badges/role) chỉ server ghi.
+    // USERS: ai đăng nhập cũng đọc, nên không chứa dữ liệu riêng tư (email, SĐT, MSSV, việc đã lưu: xem userPrivate).
+    // Chủ tài khoản sửa hồ sơ. Tên và ảnh do server ghi từ tài khoản Google (trigger onUserWritten). Uy tín, điểm phạt, bộ đếm job (và xp/level/badges/role) chỉ server ghi.
     match /users/{userId} {
       function createDefaultsOk(d) {
         return d.get('ratingScore', 0) == 0
@@ -30,32 +31,45 @@ service cloud.firestore {
       allow read: if isAuth();
       // trường hồ sơ người dùng được tự ghi (allowlist); mọi trường khác do server ghi
       function profileUserKeys() {
-        return ['displayName', 'photoURL', 'faculty', 'department', 'studentId', 'phone', 'bio', 'skills',
-          'bookmarks', 'isAnonymous'];
+        return ['faculty', 'department', 'bio', 'skills', 'isAnonymous'];
       }
       allow create: if isOwner(userId)
         && request.resource.data.keys().hasOnly(profileUserKeys().concat(
-          ['email', 'uid', 'createdAt', 'updatedAt', 'ratingScore', 'totalRatings', 'activeJobCount', 'maxJobLimit']))
+          ['uid', 'createdAt', 'updatedAt', 'ratingScore', 'totalRatings', 'activeJobCount', 'maxJobLimit']))
         && request.resource.data.get('uid', userId) == userId
-        // email phải là email của token (huy hiệu "Sinh viên xác thực" dựa vào trường này)
-        && request.resource.data.get('email', '') == request.auth.token.email
         && createDefaultsOk(request.resource.data);
       // một lần hoàn tất hồ sơ stub do server tạo (uid + trường server): đăng nhập lần đầu của chủ tài khoản
       function stubCompletionOk() {
         let d = request.resource.data;
         return resource.data.get('stub', false) == true
           && d.diff(resource.data).affectedKeys().hasOnly(
-            profileUserKeys().concat(['email', 'createdAt', 'maxJobLimit', 'stub', 'updatedAt']))
-          && d.get('email', '') == request.auth.token.email
+            profileUserKeys().concat(['createdAt', 'maxJobLimit', 'stub', 'updatedAt']))
           && d.get('maxJobLimit', 0) == 2
           && d.get('createdAt', null) == request.time
           && d.get('stub', false) == false;
       }
+      // hồ sơ cũ còn email/SĐT/MSSV/việc đã lưu: vẫn sửa được các trường khác, không đổi được các trường này
       allow update: if isOwner(userId)
         && (!('updatedAt' in request.resource.data.diff(resource.data).affectedKeys())
           || request.resource.data.updatedAt == request.time)
         && (request.resource.data.diff(resource.data).affectedKeys().hasOnly(profileUserKeys().concat(['updatedAt']))
           || stubCompletionOk());
+      allow delete: if false;
+    }
+
+    // USER PRIVATE: dữ liệu riêng tư của hồ sơ; chỉ chủ tài khoản đọc (get) và ghi. Giới hạn khớp src/lib/privateProfile.ts.
+    match /userPrivate/{userId} {
+      function privateDataOk(d) {
+        return d.keys().hasOnly(['email', 'phone', 'studentId', 'bookmarks', 'updatedAt'])
+          && d.email == request.auth.token.email
+          && d.get('phone', '') is string && d.get('phone', '').size() <= 30
+          && d.get('studentId', '') is string && d.get('studentId', '').size() <= 30
+          && d.get('bookmarks', []) is list && d.get('bookmarks', []).size() <= 1000
+          && d.updatedAt == request.time;
+      }
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create, update: if isOwner(userId) && privateDataOk(request.resource.data);
       allow delete: if false;
     }
 
@@ -219,6 +233,11 @@ service cloud.firestore {
         (resource == null && appId.matches('^.+_' + request.auth.uid + '$')) ||
         (resource != null && canReadApp()));
       allow list: if isAuth() && canReadApp();
+      // tên/ảnh người ứng tuyển phải là của hồ sơ users/{uid}; hồ sơ chưa có tên hoặc ảnh coi như ''
+      function applicantIdentityOk(d, profile) {
+        return d.applicantName == profile.get('displayName', '')
+          && d.applicantPhoto == profile.get('photoURL', '');
+      }
       // mỗi người một đơn cho mỗi job: id = jobId_uid
       allow create: if isAuth()
         && appId == request.resource.data.jobId + '_' + request.auth.uid
@@ -232,6 +251,7 @@ service cloud.firestore {
         && request.resource.data.applicantPhoto is string
         && request.resource.data.applicantPhoto.size() <= 2048
         && (request.resource.data.applicantPhoto == '' || request.resource.data.applicantPhoto.matches('^https://.*'))
+        && applicantIdentityOk(request.resource.data, get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
         && exists(/databases/$(database)/documents/jobs/$(request.resource.data.jobId))

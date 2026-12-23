@@ -6,7 +6,7 @@
  */
 
 import type { Job, Rating } from '@/types';
-import type { User } from '@/types/user';
+import type { PrivateProfile, PublicUser } from '@/types/user';
 import {
   BADGES,
   LEVELS,
@@ -60,7 +60,8 @@ function getLevelProgress(xp: number, level: LevelDefinition): number {
 // ─── Main computation ────────────────────────────────────────
 
 export function computeGamification(
-  user: User | null,
+  /** studentId and phone are only known for the own profile, so only there can the profile count as complete. */
+  user: (PublicUser & Partial<PrivateProfile>) | null,
   jobs: Job[],
   ratings: Rating[],
 ): GamificationProfile {

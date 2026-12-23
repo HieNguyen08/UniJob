@@ -1,7 +1,18 @@
 import { create } from 'zustand';
+import toast from 'react-hot-toast';
 import type { User as FirebaseUser } from 'firebase/auth';
 import type { User } from '@/types';
-import { onAuthChanged, getCurrentUserProfile, signInWithGoogle, signOut } from '@/services/auth.service';
+import {
+  NOT_MEMBER_ERROR,
+  getCurrentUserProfile,
+  onAuthChanged,
+  requireHcmutMember,
+  signInWithGoogle,
+  signOut,
+} from '@/services/auth.service';
+
+// While login() runs, the login page shows its error; the auth listener must not show it a second time.
+let loginInFlight = false;
 
 interface AuthState {
   firebaseUser: FirebaseUser | null;
@@ -24,8 +35,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   initialize: () => {
     const unsubscribe = onAuthChanged(async (user) => {
+      const announce = !loginInFlight;
       try {
         if (user) {
+          await requireHcmutMember(user);
           const profile = await getCurrentUserProfile(user.uid);
           set({
             firebaseUser: user,
@@ -42,7 +55,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           });
         }
       } catch (error) {
-        console.error('Error initializing auth:', error);
+        if (error instanceof Error && error.message === NOT_MEMBER_ERROR) {
+          if (announce) toast.error(NOT_MEMBER_ERROR);
+        } else {
+          console.error('Error initializing auth:', error);
+        }
         set({
           firebaseUser: null,
           userProfile: null,
@@ -55,6 +72,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   login: async () => {
+    loginInFlight = true;
     try {
       set({ isLoading: true });
       const user = await signInWithGoogle();
@@ -68,6 +86,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     } catch (error) {
       set({ isLoading: false });
       throw error;
+    } finally {
+      loginInFlight = false;
     }
   },
 

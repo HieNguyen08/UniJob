@@ -3,7 +3,6 @@ import {
   doc,
   addDoc,
   updateDoc,
-  deleteDoc,
   getDoc,
   getDocs,
   query,
@@ -119,14 +118,6 @@ export async function updateJob(jobId: string, data: Partial<Job>): Promise<void
     ...data,
     updatedAt: serverTimestamp(),
   });
-}
-
-/**
- * Delete a job
- */
-export async function deleteJob(jobId: string): Promise<void> {
-  const jobRef = doc(db, 'jobs', jobId);
-  await deleteDoc(jobRef);
 }
 
 export const ALREADY_APPLIED_MESSAGE = 'Bạn đã ứng tuyển công việc này rồi';
@@ -245,21 +236,6 @@ export async function acceptApplication(
     });
   }
   await batch.commit();
-}
-
-/**
- * Subscribe to real-time updates for jobs the user posted
- * Returns an unsubscribe function — call it in useEffect cleanup
- */
-export function subscribeToMyPostedJobs(
-  userId: string,
-  onUpdate: (jobs: Job[]) => void
-): () => void {
-  const q = query(jobsCollection, where('postedBy', '==', userId), orderBy('createdAt', 'desc'));
-  return onSnapshot(q, (snapshot) => {
-    const jobs = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })) as Job[];
-    onUpdate(jobs);
-  });
 }
 
 /**

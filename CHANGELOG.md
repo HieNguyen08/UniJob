@@ -15,9 +15,12 @@
 - Xác nhận hoàn thành phía server: người làm "Báo hoàn thành" và người đăng "Xác nhận" qua callable `confirmCompletion`. Khi cả hai đã xác nhận, server chuyển job sang "đã hoàn thành", ghi lịch sử làm việc và giải ngân ký quỹ. Người làm xác nhận sau cùng giờ cũng hoàn tất được job.
 
 ### Changed
+- Mỗi trang được tải riêng khi mở lần đầu nên trang chủ nhẹ hơn. Lỗi hiển thị hiện thông báo kèm nút tải lại thay vì trang trắng; tab đang mở lúc có bản mới tự tải lại một lần.
 - Nâng Vite lên 8.3 (bản stable), vá các lỗ hổng high/critical từ `npm audit`, dọn lỗi ESLint.
 
 ### Fixed
+- Bổ sung index Firestore cho danh sách việc (lọc theo trạng thái, danh mục, khoa, việc gấp; sắp xếp theo ngày và mức lương). Deploy: `firebase deploy --only firestore:indexes` và chờ index tạo xong trước khi phát hành web.
+- Sắp xếp "Khẩn cấp trước" giờ đưa việc gấp lên đầu (trước đây giống "Mới nhất").
 - "Lưu nháp" không còn đăng công khai công việc: bản nháp lưu trên trình duyệt và tự điền lại khi mở trang đăng việc (không gồm tệp đính kèm).
 - Bộ lọc Online/Offline giờ đọc đúng hình thức làm việc của job (trước đây so với tag nên hầu như không ra kết quả). Bấm "Áp dụng" không còn ngầm lọc lương 50.000đ–500.000đ; kéo hết thang nghĩa là "từ mức này trở lên". Lọc theo danh mục và việc gấp hiện thành thẻ gỡ được.
 - Bỏ điểm đánh giá 4.8 giả: người đăng chưa có đánh giá hiện "Mới".

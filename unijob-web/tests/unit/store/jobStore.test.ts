@@ -25,4 +25,11 @@ describe('jobStore', () => {
     expect(useJobStore.getState().jobs.map((j) => j.id)).toEqual(['new']);
     expect(useJobStore.getState().isLoading).toBe(false);
   });
+
+  it("'urgent' lists urgent jobs first and keeps newest-first inside each group", async () => {
+    const jobs = [['a', false], ['b', true], ['c', false], ['d', true]].map(([id, isUrgent]) => ({ ...job(id as string), isUrgent }));
+    vi.mocked(getJobs).mockResolvedValue(jobs as never);
+    useJobStore.getState().setFilters({ sortBy: 'urgent' });
+    await vi.waitFor(() => expect(useJobStore.getState().jobs.map((j) => j.id)).toEqual(['b', 'd', 'a', 'c']));
+  });
 });

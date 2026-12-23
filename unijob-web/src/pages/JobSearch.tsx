@@ -4,20 +4,12 @@ import { Search, SlidersHorizontal, Clock } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import { getJobs } from '@/services/job.service';
+import Avatar from '@/components/Avatar';
 import { useJobStore } from '@/store/jobStore';
 import { JOB_CATEGORIES } from '@/lib/constants';
 import { formatCurrency } from '@/lib/utils';
 import { matchesMode, type JobMode } from '@/lib/jobFilter';
 import type { Job } from '@/types';
-
-function getInitials(name: string): string {
-  return name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((p) => p.charAt(0).toUpperCase())
-    .join('');
-}
 
 export default function JobSearch() {
   const navigate = useNavigate();
@@ -230,18 +222,11 @@ function JobSearchCard({ job }: { job: Job }) {
     >
       {/* Avatar */}
       <div className="shrink-0">
-        {job.postedByPhoto && !job.isAnonymous ? (
-          <img
-            src={job.postedByPhoto}
-            alt={displayName}
-            className="h-10 w-10 rounded-full object-cover"
-            loading="lazy"
-          />
-        ) : (
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--color-secondary)] text-xs font-semibold text-[var(--color-muted-foreground)]">
-            {job.isAnonymous ? '?' : getInitials(displayName)}
-          </div>
-        )}
+        <Avatar
+          src={job.isAnonymous ? undefined : job.postedByPhoto}
+          name={job.isAnonymous ? undefined : displayName}
+          size="md"
+        />
       </div>
 
       {/* Content */}

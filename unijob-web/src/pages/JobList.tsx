@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronDown, Clock, Search, Star, X } from 'lucide-react';
 
+import Avatar from '@/components/Avatar';
 import { useJobStore } from '@/store/jobStore';
 import { FACULTIES, JOB_CATEGORIES, SORT_OPTIONS } from '@/lib/constants';
 import { formatCurrency, truncateText } from '@/lib/utils';
@@ -10,15 +11,6 @@ import { getUserById } from '@/services/user.service';
 import type { Job } from '@/types';
 
 type TimeFilterKey = 'short' | 'day' | 'long';
-
-function getInitials(name: string): string {
-  const cleaned = name.trim();
-  if (!cleaned) return 'U';
-  const parts = cleaned.split(/\s+/).slice(0, 2);
-  return parts
-    .map((p) => p.charAt(0).toUpperCase())
-    .join('');
-}
 
 function parseDurationHours(duration: string): number | null {
   const text = duration.trim().toLowerCase();
@@ -668,18 +660,11 @@ function JobCard({ job, rating }: { job: Job; rating?: number }) {
 
       <div className="mt-4 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          {job.postedByPhoto && !job.isAnonymous ? (
-            <img
-              src={job.postedByPhoto}
-              alt={displayName}
-              className="h-8 w-8 rounded-full"
-              loading="lazy"
-            />
-          ) : (
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--color-secondary)] text-xs font-semibold text-[var(--color-muted-foreground)]">
-              {job.isAnonymous ? '?' : getInitials(displayName)}
-            </div>
-          )}
+          <Avatar
+            src={job.isAnonymous ? undefined : job.postedByPhoto}
+            name={job.isAnonymous ? undefined : displayName}
+            size="sm"
+          />
           <div className="text-xs">
             <div className="max-w-[160px] truncate text-[var(--color-foreground)]">{displayName}</div>
           </div>

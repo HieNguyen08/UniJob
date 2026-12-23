@@ -24,7 +24,8 @@ import {
   type CancelReason,
 } from '@/services/cancel.service';
 import { formatDeadline } from '@/lib/deadline';
-import { postedSubtitle, workStatus, type WorkStatus } from '@/lib/workStatus';
+import { ratingTarget } from '@/lib/rating';
+import { postedActionLabel, postedSubtitle, receivedActionLabel, workStatus, type WorkStatus } from '@/lib/workStatus';
 
 import toast from 'react-hot-toast';
 import {
@@ -292,7 +293,7 @@ async function fetchMyJobs(uid: string): Promise<{ received: ReceivedJob[]; post
             ? new Intl.NumberFormat('vi-VN').format(job.payment) + 'đ'
             : 'Tình nguyện',
           status,
-          actionLabel: status === 'in-progress' ? 'Báo cáo hoàn thành' : undefined,
+          actionLabel: receivedActionLabel(status, ratingTarget(job, uid) !== null),
           dangerActionLabel: status === 'in-progress' ? 'Hủy việc' : undefined,
         } as ReceivedJob;
       })
@@ -323,12 +324,10 @@ async function fetchMyJobs(uid: string): Promise<{ received: ReceivedJob[]; post
           ? new Intl.NumberFormat('vi-VN').format(job.payment) + 'đ'
           : 'Tình nguyện',
         status,
-        primaryActionLabel: status === 'finding'
-          ? `Xem ${pendingApps.length} ứng viên`
-          : status === 'pending' ? 'Kiểm tra & Xác nhận' : undefined,
+        primaryActionLabel: postedActionLabel(status, pendingApps.length, ratingTarget(job, uid) !== null),
         // the server refuses a cancel once the worker has reported completion
         secondaryActionLabel: status === 'finding' || status === 'in-progress' ? 'Hủy công việc' : undefined,
-        notificationCount: pendingApps.length > 0 ? pendingApps.length : undefined,
+        notificationCount: status !== 'completed' && pendingApps.length > 0 ? pendingApps.length : undefined,
       } as PostedJob;
     })
   );
@@ -516,6 +515,7 @@ export default function MyJobs() {
                             setReportJobTarget(job);
                             return;
                           }
+                          if (job.status === 'completed') navigate(`/jobs/${job.id}`);
                         }}
                         type="button"
                         className={`myjobs-action-link ${
@@ -561,6 +561,8 @@ export default function MyJobs() {
                             navigate(`/my-jobs/candidates?jobId=${job.id}`);
                           } else if (job.status === 'pending') {
                             navigate(`/my-jobs/acceptance?jobId=${job.id}`);
+                          } else if (job.status === 'completed') {
+                            navigate(`/jobs/${job.id}`);
                           }
                         }}
                         type="button"
